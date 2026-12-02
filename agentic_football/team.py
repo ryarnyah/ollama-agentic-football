@@ -71,6 +71,7 @@ FORMATIONS: dict[str, list[tuple[str, float, float]]] = {
 @dataclass
 class PlayerConfig:
     role: str
+    debug_mode: bool = False
     number: int = 0
     name: str = ""
     system_prompt: str | Callable[[dict[str, Any]], str] = ""
@@ -110,6 +111,7 @@ class PlayerConfig:
             memory=self.memory or AgentMemory(),
             prompt_fn=self.prompt_fn or team.prompt_fn,
             prompt_context=self.prompt_context or team.prompt_context,
+            debug_mode=self.debug_mode,
         )
 
     @property
@@ -124,6 +126,7 @@ class PlayerConfig:
 class Team:
     """A squad of five programmable agents."""
 
+    debug_mode: bool = False
     name: str = "The Eleven"
     color: str = "#e63946"
     short: str = "TE"
