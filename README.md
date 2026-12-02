@@ -58,6 +58,9 @@ agentic-football play \
   --away examples/blue_bandits.py \
   --ui --duration 120 --warm \
   --log matches/cup-final.ndjson
+
+# Or configure everything in one file (JSON/TOML), then override with flags:
+agentic-football play --config examples/match.toml --ui --temperature 0.2
 ```
 
 No GPU / Ollama? Run the fully scripted controller (instant, deterministic):
@@ -79,12 +82,12 @@ agentic-football replay matches/cup-final.ndjson --port 8000
 ```python
 from agentic_football import OllamaModel, PlayerConfig, Team
 
-fast = OllamaModel("lfm3:latest", options={"temperature": 0, "num_predict": 64},
-                   timeout=3.0)
-bigger = OllamaModel("qwen2.5:7b", timeout=5.0)
+fast = OllamaModel("lfm3:latest", temperature=0.0, num_predict=64, timeout=3.0)
+bigger = OllamaModel("qwen2.5:7b", temperature=0.3, num_predict=96, timeout=6.0)
 
 team = Team(
     name="Crimson Rovers", color="#ef476f", side="home",
+    formation="1-1-2",  # GK + 1 DEF + 1 MID + 2 STR (4 outfielders)
     tactics="press high, play quick one-touch passes",
     model=fast,                                   # squad default
     players=[
@@ -163,6 +166,75 @@ PlayerConfig(role="STR", model=CallableModel(striker))
 injects human intent without directly commanding the autonomous agents.
 See `examples/python_team.py` and `examples/hybrid_team.py`.
 
+### Dynamic prompts (no flag required)
+
+`system_prompt` may be a string **or a function/lambda of the live state view**.
+A callable system prompt *is* the dynamic prompt: it is rebuilt on every
+decision tick from the current player id, role, team id, all player positions,
+ball position/velocity, score, game time, phase and team stats. Static strings
+also get a compact contextual prompt automatically.
+
+```python
+from agentic_football import PlayerConfig, PromptContext, contextual_prompt
+
+def striker_prompt(view):
+    base = contextual_prompt(view, "STR")  # state-driven facts
+    if view["you"]["ball"]:
+        return base + " Shoot first time — we need attempts on goal."
+    return base + " Press the nearest defender."
+
+PlayerConfig(
+    role="STR",
+    system_prompt=striker_prompt,                     # fully dynamic
+    prompt_context=PromptContext(shoot_range=38.0),   # tune built-in context
+)
+PlayerConfig(role="GK", system_prompt=lambda view: "Guard the line.")  # static lambda
+```
+
+You can also pass `prompt_fn=...` for extra context, or subclass `Agent` and
+override `build_prompt()`. See `examples/dynamic_prompt.py`.
+
+### Formations
+
+Formations are 5-a-side: GK plus four outfielders distributed over DEF/MID/STR
+lines. Choose one per team in code, on the CLI or live:
+
+```python
+Team(name="Crimson Rovers", formation="1-1-2")   # 1 DEF, 1 MID, 2 STR
+```
+
+```bash
+agentic-football play --formation-home 1-1-2 --formation-away 2-1-1 --ui
+```
+
+Valid shapes include `1-1-2`, `1-2-1`, `2-1-1`, `1-3-0`, `2-2-0`, `3-1-0`
+(any `a-b-c` summing to 4, plus 2/4-line variants). Change mid-match with
+`match.set_formation("home", "1-2-1")` or `POST /api/formation`.
+
+### Configuration layers
+
+Defaults come from `MatchConfig` / `OllamaModel`, then a config file
+(`examples/match.toml`), then explicit CLI flags, then the live API:
+
+```bash
+agentic-football play \
+  --budget 5 --timeout 5 --temperature 0.1 --memory 6 \
+  --fast-threshold 0.7 --tick 6 --stagger 2 --fps 60 \
+  --ollama-host http://localhost:11434 --num-predict 64 \
+  --formation-home 1-1-2 --formation-away 2-1-1 --ui
+```
+
+From Python:
+
+```python
+match.configure(budget=4.0, timeout=3.0, temperature=0.2,
+                memory=0, fast_threshold=0.7)
+match.set_tactics("home", "sit deep and counter")
+```
+
+The dashboard's **Tuning** panel posts the same changes to `/api/config`,
+`/api/formation`, `/api/tactics` and `/api/coach`.
+
 ## Visualisation
 
 `agentic-football play --ui` serves a dependency-free canvas dashboard at
@@ -201,10 +273,16 @@ the behaviour, as in the AWS workshop.
 
 ```
 agentic-football models [--host http://localhost:11434]
-agentic-football play [--home FILE] [--away FILE] [--duration SEC] [--tick SEC]
-                      [--budget SEC] [--stagger SEC] [--fps N] [--seed N]
+agentic-football play [--config FILE] [--home FILE] [--away FILE]
+                      [--formation-home F] [--formation-away F]
+                      [--duration SEC] [--tick SEC] [--budget SEC] [--timeout SEC]
+                      [--temperature T] [--top-p P] [--num-predict N]
+                      [--model-seed N] [--num-ctx N] [--think/--no-think]
+                      [--keep-alive S] [--warm-timeout SEC] [--ollama-host URL]
+                      [--memory N] [--fast-threshold T]
+                      [--fast-rules/--no-fast-rules] [--fps N] [--seed N]
                       [--model NAME] [--scripted] [--ui] [--host ADDR] [--port N]
-                      [--log FILE] [--speed X] [--warm] [--no-real-time]
+                      [--log FILE] [--speed X] [--warm] [--stagger SEC] [--no-real-time]
 agentic-football replay LOG [--host ADDR] [--port N] [--speed X]
 ```
 
@@ -221,7 +299,8 @@ agentic_football/
   server.py       FastAPI + WebSocket + replay server
   ui/index.html   single-file broadcast dashboard
   cli.py          play / models / replay
-examples/         prompt-tuned, python-only and hybrid teams
+examples/         prompt-tuned, dynamic-prompt, python-only and hybrid teams;
+                  match.toml for full configuration
 tests/            unittest suite (no Ollama required)
 ```
 

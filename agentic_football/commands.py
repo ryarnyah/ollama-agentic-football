@@ -28,6 +28,7 @@ COMMAND_TYPES = [
     "MOVE_TO", "PASS", "SHOOT", "DRIBBLE", "PRESS_BALL", "MARK",
     "INTERCEPT", "TACKLE", "CLEAR", "IDLE", "GK_DISTRIBUTE",
 ]
+ROLE_CHOICES = ["GK", "DEF", "MID", "STR"]
 
 COMMAND_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -225,7 +226,7 @@ def validate_command(command: AgentCommand, state: GameState,
     }:
         # A model that says "chase" while carrying the ball would freeze play.
         goal_distance = abs(direction * HALF_LENGTH - me.pos[0])
-        if goal_distance < 30.0:
+        if goal_distance < 45.0:
             return repair(CommandType.SHOOT, "had the ball; took the shot",
                           target=(direction * HALF_LENGTH, 0.0),
                           target_player_id=None, power=0.85)

@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .commands import AgentCommand, Validation, validate_command
-from .models import ModelTimeout, OllamaModel
-from .physics import World
-from .rules import fast_decide
+from .models import ModelTimeout, OllamaModel, apply_model_overrides
+from .physics import Ball, World
+from .rules import propose
 from .state import AWAY, HOME
-from .team import Team
+from .team import Team, parse_formation
 
 Listener = Callable[[dict[str, Any]], None]
 
@@ -24,15 +24,16 @@ Listener = Callable[[dict[str, Any]], None]
 @dataclass
 class MatchConfig:
     duration: float = 120.0
-    tick_interval: float = 2.0
-    decision_budget: float = 1.0
+    # Local-friendly defaults; AWS workshop timing is 2s / 1s.
+    tick_interval: float = 6.0
+    decision_budget: float = 5.0
     fps: int = 60
     seed: int = 7
     real_time: bool = True
     frame_every: int = 3
     log_path: str | None = None
     warm_models: bool = False
-    stagger_away: float = 0.0  # spread local LLM load across the decision tick
+    stagger_away: float = 2.0  # spread local LLM load across the decision tick
 
 
 class Match:
@@ -50,6 +51,7 @@ class Match:
         self.world = World([self.home, self.away], seed=self.config.seed)
         self.score = {HOME: 0, AWAY: 0}
         self.coach = {HOME: self.home.coach_message, AWAY: self.away.coach_message}
+        self.tactics = {HOME: self.home.tactics, AWAY: self.away.tactics}
         self.commands = {pid: AgentCommand() for pid in self.agents}
         self.stats = {
             side: {"decisions": 0, "timeouts": 0, "errors": 0, "fast": 0,
@@ -121,6 +123,7 @@ class Match:
             self._pending.clear()
             self.world.reset()
             self.score = {HOME: 0, AWAY: 0}
+            self.role_board = {pid: agent.role for pid, agent in self.agents.items()}
             self.commands = {pid: AgentCommand() for pid in self.agents}
             for stats in self.stats.values():
                 stats["decisions"] = 0
@@ -236,9 +239,20 @@ class Match:
 
     def _dispatch_tick(self, now: float) -> None:
         self._drain_previous_tick()
+        stats: dict[str, Any] = {}
+        for side in (HOME, AWAY):
+            engine_stats, world_stats = self.stats[side], self.world.stats[side]
+            stats[side] = {
+                "shots": world_stats["shots"],
+                "passes": world_stats["passes"],
+                "possession": round(world_stats["possession"], 1),
+                "decisions": engine_stats["decisions"],
+                "timeouts": engine_stats["timeouts"],
+            }
         snapshot = self.world.to_state(
             t=now, duration=self.config.duration, tick=self.tick,
             score=self.score, coach=self.coach,
+            tactics=self.tactics, stats=stats,
         )
         for pid in self.agents:
             future = self._executor.submit(self._think, pid, snapshot)
@@ -247,15 +261,19 @@ class Match:
                           tick=self.tick, count=len(self.agents))
 
     def _think(self, pid: str, snapshot: Any) -> tuple[AgentCommand, Validation,
-                                                      float, str, str]:
+                                                      float, str, str, float]:
         began = time.perf_counter()
         player_config = self.player_configs[pid]
         agent = self.agents[pid]
         if player_config.fast_rules:
-            fast = fast_decide(snapshot.view_for(pid))
-            if fast is not None:
-                validation = validate_command(fast, snapshot, pid)
-                return validation.command, validation, 0.0, "fast", ""
+            proposal = propose(snapshot.view_for(pid))
+            threshold = (player_config.fast_threshold
+                         if player_config.fast_threshold is not None
+                         else self.teams[self.world.players[pid].team].fast_threshold)
+            if proposal.confidence >= threshold:
+                validation = validate_command(proposal.command, snapshot, pid)
+                return (validation.command, validation, 0.0, "fast", "",
+                        proposal.confidence)
         if self.world.players[pid].team == AWAY and self.config.stagger_away > 0:
             # Local Ollama serves requests serially; offset the away team so
             # both models can finish inside one decision budget.
@@ -266,11 +284,11 @@ class Match:
             command = agent.structured_output(AgentCommand, snapshot)
         except ModelTimeout as exc:
             # Keep playing if the fast rule can cover a slow model's decision.
-            fallback = fast_decide(snapshot.view_for(pid))
-            if fallback is not None:
-                validation = validate_command(fallback, snapshot, pid)
-                return (validation.command, validation,
-                        time.perf_counter() - began, "fast-fallback", str(exc))
+            fallback = propose(snapshot.view_for(pid))
+            validation = validate_command(fallback.command, snapshot, pid)
+            return (validation.command, validation,
+                    time.perf_counter() - began, "fast-fallback", str(exc),
+                    fallback.confidence)
             error = f"{type(exc).__name__}: {exc}"[:160]
             command = AgentCommand(type="IDLE", rationale="model error")
         except Exception as exc:
@@ -278,7 +296,7 @@ class Match:
             command = AgentCommand(type="IDLE", rationale="model error")
         validation = validate_command(command, snapshot, pid)
         return (validation.command, validation,
-                time.perf_counter() - began, "llm", error)
+                time.perf_counter() - began, "llm", error, 0.0)
 
     def _collect_pending(self) -> None:
         now = time.perf_counter()
@@ -293,15 +311,17 @@ class Match:
                 future.cancel()
                 continue
             try:
-                command, validation, latency, source, error = future.result()
+                command, validation, latency, source, error, confidence = future.result()
             except Exception as exc:
                 command = AgentCommand(type="IDLE", rationale="worker error")
-                validation, latency, source = Validation(command), 0.0, "error"
+                validation, latency, source, confidence = (Validation(command),
+                                                           0.0, "error", 0.0)
                 error = str(exc)[:160]
-            self._apply(pid, command, validation, latency, source, error)
+            self._apply(pid, command, validation, latency, source, error, confidence)
 
     def _apply(self, pid: str, command: AgentCommand, validation: Validation,
-               latency: float, source: str, error: str) -> None:
+               latency: float, source: str, error: str,
+               confidence: float = 0.0) -> None:
         player = self.world.players[pid]
         player.command = command.type.value
         player.rationale = command.rationale
@@ -324,6 +344,7 @@ class Match:
         self._write_log({
             "kind": "decision", "t": round(self._sim_t, 3), "tick": self.tick,
             "player": pid, "source": source, "latency": round(latency, 3),
+            "confidence": round(confidence, 3),
             "command": command.model_dump(mode="json"),
             "validation": validation.reason, "error": error,
         })
@@ -352,6 +373,131 @@ class Match:
             self.coach[team] = message
             self.record_event("COACH", team=team, text=f"Coach ({team}): {message}")
             self._publish_frame()
+
+    def configure(self, *, budget: float | None = None,
+                  tick: float | None = None,
+                  stagger: float | None = None,
+                  speed: float | None = None,
+                  timeout: float | None = None,
+                  temperature: float | None = None,
+                  top_p: float | None = None,
+                  num_predict: int | None = None,
+                  seed: int | None = None,
+                  num_ctx: int | None = None,
+                  think: bool | None = None,
+                  keep_alive: str | None = None,
+                  warm_timeout: float | None = None,
+                  memory: int | None = None,
+                  memory_enabled: bool | None = None,
+                  fast_rules: bool | None = None,
+                  fast_threshold: float | None = None) -> dict[str, Any]:
+        """Change budgets, model settings, memory and tactics at runtime.
+
+        Knobs left as ``None`` are unchanged. Changing ``budget`` also updates
+        model timeouts unless an explicit ``timeout`` is supplied.
+        """
+        changes = {
+            "timeout": timeout, "temperature": temperature, "top_p": top_p,
+            "num_predict": num_predict, "seed": seed, "num_ctx": num_ctx,
+            "think": think, "keep_alive": keep_alive,
+            "warm_timeout": warm_timeout,
+        }
+        if budget is not None:
+            if budget <= 0:
+                raise ValueError("budget must be greater than zero")
+            self.config.decision_budget = float(budget)
+            if timeout is None:
+                changes["timeout"] = float(budget)
+        with self._lock:
+            if tick is not None:
+                if tick <= 0:
+                    raise ValueError("tick must be greater than zero")
+                self.config.tick_interval = float(tick)
+            if stagger is not None:
+                self.config.stagger_away = max(0.0, float(stagger))
+            if speed is not None:
+                self.speed = max(0.05, min(8.0, float(speed)))
+            for agent in self.agents.values():
+                apply_model_overrides(agent.model, **changes)
+                if memory is not None or memory_enabled is not None:
+                    agent.memory.configure(max_items=memory,
+                                           enabled=memory_enabled)
+            if fast_rules is not None:
+                for player in self.player_configs.values():
+                    player.fast_rules = bool(fast_rules)
+            if fast_threshold is not None:
+                if not 0.0 <= fast_threshold <= 1.0:
+                    raise ValueError("fast_threshold must be between 0 and 1")
+                for player in self.player_configs.values():
+                    player.fast_threshold = float(fast_threshold)
+            self.record_event("CONFIG", text="Runtime configuration updated",
+                              budget=self.config.decision_budget,
+                              tick=self.config.tick_interval)
+            self._publish_frame()
+        return self.current_config()
+
+    def set_tactics(self, team: str, tactics: str) -> None:
+        """Change a team's tactics mid-match; agents see it on the next tick."""
+        if team not in (HOME, AWAY):
+            raise ValueError("team must be 'home' or 'away'")
+        tactics = " ".join(str(tactics).split())[:240]
+        with self._lock:
+            self.tactics[team] = tactics
+            self.teams[team].tactics = tactics
+            for agent in self.teams[team].agents.values():
+                agent.set_tactics(tactics)
+            self.record_event("TACTICS", team=team,
+                              text=f"{self.teams[team].name}: {tactics or 'default tactics'}")
+            self._publish_frame()
+
+    def set_formation(self, team: str, formation: str) -> None:
+        """Switch a team's 5-a-side formation (e.g. '1-1-2')."""
+        if team not in (HOME, AWAY):
+            raise ValueError("team must be 'home' or 'away'")
+        parse_formation(formation)  # validate before mutating anything
+        with self._lock:
+            self.teams[team].formation = formation
+            self.world.formations[team] = formation
+            if self.status in ("idle", "finished"):
+                self.world.ball = Ball()
+                for pid, (x, y) in self.world.start_positions().items():
+                    self.world.players[pid].pos = [x, y]
+                    self.world.players[pid].vel = [0.0, 0.0]
+            self.record_event("FORMATION", team=team, formation=formation,
+                              text=f"{self.teams[team].name} switches to {formation}")
+            self._publish_frame()
+
+    def current_config(self, *, detailed: bool = False) -> dict[str, Any]:
+        """Effective settings. ``detailed`` includes every agent and model."""
+        models = [a.model for a in self.agents.values()]
+        ollama = [m for m in models if isinstance(m, OllamaModel)]
+        memories = [a.memory for a in self.agents.values()]
+        config: dict[str, Any] = {
+            "duration": self.config.duration,
+            "tick": self.config.tick_interval,
+            "budget": self.config.decision_budget,
+            "stagger": self.config.stagger_away,
+            "speed": self.speed,
+            "fps": self.config.fps,
+            "seed": self.config.seed,
+            "timeout": ollama[0].timeout if ollama else None,
+            "temperature": ollama[0].options.get("temperature") if ollama else None,
+            "num_predict": ollama[0].options.get("num_predict") if ollama else None,
+            "memory": memories[0].max_items if memories else 0,
+            "memory_enabled": bool(memories and memories[0].enabled
+                                   and memories[0].max_items > 0),
+            "fast_players": sum(1 for p in self.player_configs.values()
+                                if p.fast_rules),
+            "fast_threshold": self.teams[HOME].fast_threshold,
+            "dynamic_prompts": len(self.agents),
+            "formations": {side: self.teams[side].formation
+                           for side in (HOME, AWAY)},
+            "models": sorted({m.name for m in models}),
+        }
+        if detailed:
+            config["agents"] = {pid: agent.config()
+                                for pid, agent in self.agents.items()}
+        return config
 
     def record_event(self, kind: str, **data: Any) -> dict[str, Any]:
         event = {
@@ -453,4 +599,5 @@ class Match:
             "stats": stats,
             "events": self.events[-8:],
             "models": {**self.home.models(), **self.away.models()},
+            "config": self.current_config(),
         }

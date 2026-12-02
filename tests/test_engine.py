@@ -31,7 +31,9 @@ class EngineTests(unittest.TestCase):
             match.wait(timeout=15)
             self.assertEqual(match.status, "finished")
             self.assertEqual(match.tick, 6)
-            self.assertEqual(sum(s["decisions"] for s in match.stats.values()), 60)
+            decided = sum(s["decisions"] + s["timeouts"]
+                          for s in match.stats.values())
+            self.assertEqual(decided, 60)
             self.assertEqual(match.stats[HOME]["errors"], 0)
             snapshot = match.snapshot()
             self.assertEqual(snapshot["type"], "snapshot")

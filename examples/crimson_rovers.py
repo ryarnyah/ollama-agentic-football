@@ -19,8 +19,11 @@ team = Team(
         PlayerConfig(
             role="GK", number=0, name="The Wall",
             model=OllamaModel("lfm3:latest", timeout=0.9),
-            system_prompt="Stay on your line. Catch anything within reach and "
-                          "always distribute to a defender, never to a striker.",
+            # system_prompt can be a function; a lambda keeps static prompts terse.
+            system_prompt=lambda view: (
+                "Stay on your line. Catch anything within reach and always "
+                "distribute to a defender, never to a striker."
+            ),
             fast_rules=True,
         ),
         PlayerConfig(role="DEF", number=1, name="Iron", fast_rules=True,

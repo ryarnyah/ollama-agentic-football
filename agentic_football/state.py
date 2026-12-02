@@ -88,6 +88,8 @@ class GameState:
     players: dict[str, PlayerState] = field(default_factory=dict)
     ball: BallState = field(default_factory=BallState)
     coach: dict[str, str] = field(default_factory=lambda: {HOME: "", AWAY: ""})
+    tactics: dict[str, str] = field(default_factory=lambda: {HOME: "", AWAY: ""})
+    stats: dict[str, Any] = field(default_factory=dict)
 
     def team_players(self, team: str) -> list[PlayerState]:
         return [p for p in self.players.values() if p.team == team]
@@ -98,7 +100,8 @@ class GameState:
     def view_for(self, player_id: str) -> dict[str, Any]:
         """Agent-specific, token-efficient view of the world."""
         me = self.players[player_id]
-        mates = [p.brief() for p in self.team_players(me.team) if p.id != player_id]
+        mates = [p.brief()
+                 for p in self.team_players(me.team) if p.id != player_id]
         opponents = [p.brief() for p in self.team_players(self.other_team(me.team))]
         if me.has_ball:
             situation = "you have the ball: PASS, SHOOT or DRIBBLE"
@@ -112,18 +115,26 @@ class GameState:
             "you": {
                 **me.brief(),
                 "team": me.team,
+                "team_id": me.team,
                 "attack_dir": ATTACK_DIR[me.team],
             },
+            "current_player": player_id,
+            "game_time": _r(self.t, 1),
+            "team_id": me.team,
             "situation": situation,
             "ball": self.ball.brief(),
+            "players": [p.brief() for p in self.players.values()],
             "mates": mates,
             "opp": opponents,
+            "stats": self.stats.get(me.team, {}),
+            "team_stats": self.stats,
             "score": {"us": self.home_score if me.team == HOME else self.away_score,
                       "them": self.away_score if me.team == HOME else self.home_score},
             "clock": _r(max(0.0, self.duration - self.t)),
             "tick": self.tick,
             "phase": self.phase,
             "coach": self.coach.get(me.team, ""),
+            "tactics": self.tactics.get(me.team, ""),
         }
 
     def to_dict(self) -> dict[str, Any]:

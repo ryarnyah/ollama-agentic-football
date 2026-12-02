@@ -6,13 +6,22 @@ import argparse
 import sys
 from typing import Any
 
+from .agent import AgentMemory
 from .commands import AgentCommand
+from .config import (
+    agent_kwargs_from_mapping,
+    load_config,
+    match_config_from_mapping,
+    merge_layers,
+    model_kwargs_from_mapping,
+    settings_from_args,
+)
 from .engine import Match, MatchConfig
-from .models import CallableModel, ModelTimeout, OllamaModel
+from .models import CallableModel, OllamaModel, apply_model_overrides
 from .rules import fast_decide
 from .server import create_app, create_replay_app
 from .state import AWAY, HOME
-from .team import PlayerConfig, Team
+from .team import Team, parse_formation
 
 
 def _default_teams() -> tuple[Team, Team]:
@@ -31,32 +40,90 @@ def _default_teams() -> tuple[Team, Team]:
     return home, away
 
 
-def _apply_overrides(home: Team, away: Team, args: argparse.Namespace) -> None:
-    if args.model:
+def _resolve_settings(args: argparse.Namespace) -> dict[str, dict[str, Any]]:
+    """Layer file settings under explicitly supplied CLI flags."""
+    file_config = load_config(args.config) if args.config else {}
+    settings = merge_layers(file_config, settings_from_args(args))
+    settings["model"] = model_kwargs_from_mapping(settings["model"])
+    settings["agent"] = agent_kwargs_from_mapping(settings["agent"])
+
+    match_config = match_config_from_mapping(settings["match"])
+    budget = match_config.decision_budget
+    # Budget is the hard deadline; unless a separate timeout was requested,
+    # model HTTP timeouts follow it.
+    settings["model"].setdefault("timeout", budget)
+    settings["match"]["_match_config"] = match_config
+    settings["paths"] = {
+        "home": args.home or file_config.get("home"),
+        "away": args.away or file_config.get("away"),
+        "formation_home": getattr(args, "formation_home", None) or file_config.get("formation_home"),
+        "formation_away": getattr(args, "formation_away", None) or file_config.get("formation_away"),
+    }
+    return settings
+
+
+def _apply_overrides(home: Team, away: Team, settings: dict[str, Any]) -> None:
+    model_settings = dict(settings.get("model", {}))
+    agent_settings = settings.get("agent", {})
+    paths = settings.get("paths", {})
+
+    for team, key in ((home, "formation_home"), (away, "formation_away")):
+        formation = paths.get(key)
+        if formation:
+            parse_formation(str(formation))
+            team.formation = str(formation)
+            # Auto-generated squads follow the new role distribution.
+            if all(not p.system_prompt and p.model is None for p in team.players):
+                team.players = team._default_players()
+
+    if model_settings.get("name"):
+        kwargs = {k: v for k, v in model_settings.items() if k != "name"}
+
+        def new_model() -> OllamaModel:
+            return OllamaModel(model_settings["name"], **kwargs)
+
         for team in (home, away):
-            team.model = OllamaModel(args.model, timeout=args.budget)
+            team.model = new_model()
             for player in team.players:
                 player.model = team.model
     else:
-        # CLI budget wins over per-agent defaults so the hard contract is clear.
+        changes = {k: v for k, v in model_settings.items() if k != "host"}
         for team in (home, away):
             for model in [team.model] + [p.model for p in team.players]:
                 if isinstance(model, OllamaModel):
-                    model.timeout = args.budget
-    if args.scripted:
-        for team in (home, away):
-            for player in team.players:
-                player.model = CallableModel(
-                    lambda view: fast_decide(view) or AgentCommand(
-                        type="IDLE", rationale="no fast decision"
-                    ),
-                    name="python-rules",
-                )
+                    if "host" in model_settings:
+                        model.host = str(model_settings["host"]).rstrip("/")
+                    apply_model_overrides(model, **changes)
+
+    for team in (home, away):
+        for player in team.players:
+            if "memory" in agent_settings:
+                size = max(0, int(agent_settings["memory"]))
+                player.memory = AgentMemory(max_items=size, enabled=size > 0)
+            if "fast_rules" in agent_settings:
+                player.fast_rules = bool(agent_settings["fast_rules"])
+            if "fast_threshold" in agent_settings:
+                player.fast_threshold = float(agent_settings["fast_threshold"])
+
+
+def _scripted_teams(home: Team, away: Team) -> None:
+    for team in (home, away):
+        for player in team.players:
+            player.model = CallableModel(
+                lambda view: fast_decide(view) or AgentCommand(
+                    type="IDLE", rationale="no fast decision"
+                ),
+                name="python-rules",
+            )
 
 
 def _summary(match: Match) -> None:
+    config = match.current_config()
     print("\n===== FULL TIME =====")
     print(f"{match.home.name} {match.score[HOME]} - {match.score[AWAY]} {match.away.name}")
+    print(f"  Config: budget={config['budget']}s tick={config['tick']}s "
+          f"timeout={config['timeout']}s temperature={config['temperature']} "
+          f"memory={config['memory']} fast_players={config['fast_players']}")
     for side in (HOME, AWAY):
         stats = match.stats[side]
         latencies = stats["latencies"]
@@ -69,20 +136,24 @@ def _summary(match: Match) -> None:
 
 
 def _play(args: argparse.Namespace) -> int:
-    home = Team.from_file(args.home) if args.home else _default_teams()[0]
-    away = Team.from_file(args.away) if args.away else _default_teams()[1]
-    _apply_overrides(home, away, args)
-    config = MatchConfig(
-        duration=args.duration, tick_interval=args.tick,
-        decision_budget=args.budget, fps=args.fps, seed=args.seed,
-        real_time=not args.no_real_time, log_path=args.log,
-        warm_models=args.warm, stagger_away=args.stagger,
-    )
+    settings = _resolve_settings(args)
+    home_path = settings["paths"]["home"]
+    away_path = settings["paths"]["away"]
+    home = Team.from_file(home_path) if home_path else _default_teams()[0]
+    away = Team.from_file(away_path) if away_path else _default_teams()[1]
+    _apply_overrides(home, away, settings)
+    if args.scripted:
+        _scripted_teams(home, away)
+
+    config: MatchConfig = settings["match"]["_match_config"]
     match = Match(home, away, config)
-    match.speed = max(0.05, args.speed)
+    match.speed = float(settings["match"].get("speed", 1.0))
     print(f"Models: {match.home.models()} | {match.away.models()}")
-    print(f"Match: {home.name} vs {away.name}, {args.duration}s, "
-          f"{args.tick}s ticks, {args.budget}s budget")
+    print(f"Match: {home.name} vs {away.name}, {config.duration}s, "
+          f"{config.tick_interval}s ticks, {config.decision_budget}s budget, "
+          f"timeout={match.current_config()['timeout']}s, "
+          f"temperature={match.current_config()['temperature']}, "
+          f"memory={match.current_config()['memory']}")
     if args.ui:
         import uvicorn
 
@@ -98,7 +169,7 @@ def _play(args: argparse.Namespace) -> int:
 
     def printer(event: dict[str, Any]) -> None:
         if event["type"] in {"GOAL", "TIMEOUT", "MODEL_ERROR", "VALIDATION",
-                             "FINAL", "START", "COACH"}:
+                             "FINAL", "START", "COACH", "CONFIG"}:
             print(f"[{event['t']:6.1f}s] {event['text']}")
 
     match.add_listener(printer)
@@ -127,8 +198,8 @@ def _models(args: argparse.Namespace) -> int:
         size = item["size"] / 1e9
         print(f"  {item['name']:<32} {size:5.2f} GB  {item['params']}")
     recommended = OllamaModel.choose(host=args.host)
-    print(f"\nRecommended for the 1s decision budget: {recommended.model}")
-    print("Choose per agent: Agent(model=OllamaModel('name'), system_prompt='...')")
+    print(f"\nRecommended local model: {recommended.model}")
+    print("Choose per agent: Agent(model=OllamaModel('name', timeout=...), ...)")
     return 0
 
 
@@ -149,26 +220,56 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     play = sub.add_parser("play", help="run a match")
+    play.add_argument("--config", help="JSON/TOML config file (lowest CLI precedence)")
     play.add_argument("--home", help="Python file defining a Team")
     play.add_argument("--away", help="Python file defining a Team")
-    play.add_argument("--duration", type=float, default=120.0)
-    play.add_argument("--tick", type=float, default=6.0,
-                      help="seconds between decision points (AWS workshop: 2)")
-    play.add_argument("--budget", type=float, default=5.0,
-                      help="hard per-agent decision budget (AWS workshop: 1)")
-    play.add_argument("--fps", type=int, default=60)
-    play.add_argument("--seed", type=int, default=7)
-    play.add_argument("--model", help="override the model for every agent")
+    play.add_argument("--formation-home", default=None,
+                      help="home formation, e.g. 1-1-2, 2-1-1, 1-2-1")
+    play.add_argument("--formation-away", default=None,
+                      help="away formation, e.g. 1-1-2, 2-1-1, 1-2-1")
+    play.add_argument("--duration", type=float, default=None,
+                      help="match length in seconds (default: 120)")
+    play.add_argument("--tick", type=float, default=None,
+                      help="seconds between decision points (AWS: 2)")
+    play.add_argument("--budget", type=float, default=None,
+                      help="hard per-agent decision budget (AWS: 1)")
+    play.add_argument("--timeout", type=float, default=None,
+                      help="model request timeout; defaults to --budget")
+    play.add_argument("--temperature", type=float, default=None)
+    play.add_argument("--top-p", type=float, default=None)
+    play.add_argument("--num-predict", type=int, default=None)
+    play.add_argument("--model-seed", type=int, default=None)
+    play.add_argument("--num-ctx", type=int, default=None)
+    play.add_argument("--think", action=argparse.BooleanOptionalAction,
+                      default=None, help="enable/disable model thinking")
+    play.add_argument("--keep-alive", default=None)
+    play.add_argument("--warm-timeout", type=float, default=None)
+    play.add_argument("--ollama-host", default=None)
+    play.add_argument("--memory", type=int, default=None,
+                      help="memory notes per agent; 0 disables memory")
+    play.add_argument("--fast-threshold", type=float, default=None,
+                      help="minimum rule confidence to skip the LLM (0..1)")
+    rules = play.add_mutually_exclusive_group()
+    rules.add_argument("--fast-rules", dest="fast_rules",
+                       action="store_true", default=None,
+                       help="force deterministic fast decisions for all players")
+    rules.add_argument("--no-fast-rules", dest="fast_rules",
+                       action="store_false",
+                       help="force every decision through the model")
+    play.add_argument("--fps", type=int, default=None)
+    play.add_argument("--seed", type=int, default=None, help="physics seed")
+    play.add_argument("--model", help="override the model name for every agent")
     play.add_argument("--scripted", action="store_true",
                       help="use Python rules instead of an LLM (no Ollama needed)")
     play.add_argument("--ui", action="store_true", help="launch the live dashboard")
-    play.add_argument("--host", default="127.0.0.1")
+    play.add_argument("--host", default="127.0.0.1", help="dashboard bind address")
     play.add_argument("--port", type=int, default=8000)
     play.add_argument("--log", help="write an NDJSON event/frame log")
-    play.add_argument("--speed", type=float, default=1.0)
-    play.add_argument("--warm", action="store_true", help="preload models before kickoff")
-    play.add_argument("--stagger", type=float, default=2.0,
-                      help="delay away-team inference to spread local Ollama load")
+    play.add_argument("--speed", type=float, default=None)
+    play.add_argument("--warm", action="store_true", default=None,
+                      help="preload models before kickoff")
+    play.add_argument("--stagger", type=float, default=None,
+                      help="delay away-team inference to spread Ollama load")
     play.add_argument("--no-real-time", action="store_true",
                       help="run physics as fast as possible (tests/demos)")
     play.set_defaults(func=_play)

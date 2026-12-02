@@ -33,8 +33,14 @@ def create_app(match: Match) -> FastAPI:
     app.state.match = match
 
     async def _broadcast() -> None:
+        # Non-blocking polling keeps shutdown responsive (a blocking
+        # to_thread(queue.get) would keep the executor alive forever).
         while True:
-            frame = await asyncio.to_thread(match.frames.get)
+            try:
+                frame = match.frames.get_nowait()
+            except Exception:
+                await asyncio.sleep(0.02)
+                continue
             dead: list[WebSocket] = []
             for client in list(clients):
                 try:
@@ -110,6 +116,47 @@ def create_app(match: Match) -> FastAPI:
     @app.get("/api/models")
     async def models() -> dict[str, str]:
         return {**match.home.models(), **match.away.models()}
+
+    @app.get("/api/config")
+    async def get_config() -> dict[str, Any]:
+        return match.current_config(detailed=True)
+
+    @app.post("/api/config")
+    async def set_config(payload: dict[str, Any]) -> dict[str, Any]:
+        allowed = {
+            "budget", "tick", "stagger", "speed", "timeout", "temperature",
+            "top_p", "num_predict", "seed", "num_ctx", "think", "keep_alive",
+            "warm_timeout", "memory", "memory_enabled", "fast_rules",
+            "fast_threshold",
+        }
+        changes = {k: v for k, v in payload.items() if k in allowed}
+        unknown = sorted(set(payload) - allowed)
+        if unknown:
+            return JSONResponse({"error": f"unknown config keys: {unknown}"},
+                                status_code=400)
+        try:
+            return match.configure(**changes)
+        except (TypeError, ValueError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    @app.post("/api/tactics")
+    async def tactics(payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            match.set_tactics(str(payload.get("team", "")),
+                              str(payload.get("tactics", "")))
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return {"tactics": dict(match.tactics)}
+
+    @app.post("/api/formation")
+    async def formation(payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            match.set_formation(str(payload.get("team", "")),
+                                str(payload.get("formation", "")))
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return {"formations": {side: match.teams[side].formation
+                               for side in ("home", "away")}}
 
     return app
 

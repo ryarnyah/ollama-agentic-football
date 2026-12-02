@@ -1,0 +1,36 @@
+# Every knob can be set here and then overridden by CLI flags or the live API.
+# Usage: agentic-football play --config examples/match.toml --ui
+
+home = "examples/dynamic_prompt.py"
+away = "examples/blue_bandits.py"
+formation_home = "1-1-2"
+formation_away = "2-1-1"
+
+[match]
+duration = 120
+tick = 6          # seconds between decision points
+budget = 5        # hard per-agent decision deadline
+stagger = 2       # delay away-team inference to spread local Ollama load
+fps = 60
+seed = 7
+speed = 1
+warm = true
+log = "matches/configured-match.ndjson"
+
+[model]
+name = "lfm3:latest"
+host = "http://localhost:11434"
+timeout = 5       # HTTP deadline; defaults to `budget` if omitted
+temperature = 0.0
+top_p = 0.9
+num_predict = 64
+seed = 0
+num_ctx = 2048
+think = false
+keep_alive = "5m"
+warm_timeout = 60
+
+[agent]
+memory = 6        # notes per agent; 0 disables memory
+fast_rules = true # deterministic fast path for high-confidence decisions
+fast_threshold = 0.7 # only skip the LLM when rule confidence >= 0.7

@@ -33,6 +33,9 @@ class ModelError(RuntimeError):
 
 DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "lfm3:latest"
+DEFAULT_OPTIONS: dict[str, Any] = {"temperature": 0.0, "num_predict": 80}
+OPTION_KEYS = ("temperature", "top_p", "num_predict", "seed", "num_ctx",
+               "repeat_penalty", "frequency_penalty", "presence_penalty")
 
 
 @runtime_checkable
@@ -83,21 +86,85 @@ class OllamaModel:
 
     model: str = DEFAULT_MODEL
     host: str = DEFAULT_HOST
-    options: dict[str, Any] = field(default_factory=lambda: {
-        "temperature": 0.0, "num_predict": 80,
-    })
+    options: dict[str, Any] | None = None
     think: bool = False
     keep_alive: str = "5m"
     timeout: float = 1.0
+    # Explicit, API-configurable knobs. Any non-None value overrides `options`.
+    temperature: float | None = None
+    top_p: float | None = None
+    num_predict: int | None = None
+    seed: int | None = None
+    num_ctx: int | None = None
+    warm_timeout: float = 60.0
 
     def __post_init__(self) -> None:
         self.host = self.host.rstrip("/")
         if self.timeout <= 0:
-            self.timeout = 1.0
+            raise ValueError("model timeout must be greater than zero")
+        self.options = dict(DEFAULT_OPTIONS)
+        self.options.update(self._initial_options or {})
+        for key in OPTION_KEYS:
+            value = getattr(self, key, None)
+            if value is not None:
+                self.options[key] = value
 
     @property
     def name(self) -> str:
         return f"ollama/{self.model}"
+
+    # Keep the constructor's `options` argument independent of the merged dict
+    # we build in __post_init__, so repeated construction is idempotent.
+    def __setattr__(self, key: str, value: Any) -> None:
+        if key == "options" and hasattr(self, "_initial_options") is False:
+            object.__setattr__(self, "_initial_options", value)
+        object.__setattr__(self, key, value)
+
+    def config(self) -> dict[str, Any]:
+        """Public, JSON-friendly view of this model's settings."""
+        return {
+            "name": self.model,
+            "host": self.host,
+            "timeout": self.timeout,
+            "temperature": self.options.get("temperature"),
+            "top_p": self.options.get("top_p"),
+            "num_predict": self.options.get("num_predict"),
+            "seed": self.options.get("seed"),
+            "num_ctx": self.options.get("num_ctx"),
+            "think": self.think,
+            "keep_alive": self.keep_alive,
+            "warm_timeout": self.warm_timeout,
+            "options": dict(self.options),
+        }
+
+    def set_options(self, **changes: Any) -> "OllamaModel":
+        """Mutate options at runtime (temperature, timeout, budget, ...)."""
+        allowed = set(OPTION_KEYS) | {"timeout", "host", "think", "keep_alive",
+                                      "warm_timeout", "name"}
+        for key, value in changes.items():
+            if value is None or key not in allowed:
+                continue
+            if key == "name":
+                self.model = str(value)
+            elif key in OPTION_KEYS:
+                self.options[key] = value
+                setattr(self, key, value)
+            else:
+                setattr(self, key, value)
+        if self.timeout <= 0:
+            raise ValueError("model timeout must be greater than zero")
+        return self
+
+    def with_overrides(self, **changes: Any) -> "OllamaModel":
+        """Return a copy with overrides — handy for per-agent model choice."""
+        current = self.config()
+        current.pop("options", None)
+        current["model"] = current.pop("name")
+        for key, value in changes.items():
+            if value is None:
+                continue
+            current["model" if key == "name" else key] = value
+        return OllamaModel(**current)
 
     def decide(self, system_prompt: str, user_prompt: str, *,
                schema: dict[str, Any], game_state: dict[str, Any] | None = None,
@@ -175,8 +242,9 @@ class OllamaModel:
             f"{self.host}/api/generate", data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json"}, method="POST",
         )
+        deadline = float(timeout or self.warm_timeout)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with urllib.request.urlopen(request, timeout=deadline) as response:
                 response.read()
             return True
         except (OSError, TimeoutError):
@@ -195,26 +263,26 @@ class OllamaModel:
 
     @classmethod
     def choose(cls, prefer: str | None = None, host: str = DEFAULT_HOST,
-               timeout: float = 1.0) -> "OllamaModel":
+               timeout: float = 1.0, **overrides: Any) -> "OllamaModel":
         """Pick the preferred installed model, else the smallest available.
 
         This is the API-level model selection you get on AWS with
         BedrockModel(model_id=...); here the catalogue is your local Ollama.
         """
         if prefer:
-            return cls(model=prefer, host=host, timeout=timeout)
+            return cls(model=prefer, host=host, timeout=timeout, **overrides)
         try:
             models = cls.list_available(host)
         except (OSError, TimeoutError, ValueError):
-            return cls(host=host, timeout=timeout)
+            return cls(host=host, timeout=timeout, **overrides)
         if not models:
-            return cls(host=host, timeout=timeout)
+            return cls(host=host, timeout=timeout, **overrides)
         names = [m["name"] for m in models]
         for candidate in (DEFAULT_MODEL, "qwen2.5:0.5b", "llama3.2:1b"):
             if candidate in names:
-                return cls(model=candidate, host=host, timeout=timeout)
+                return cls(model=candidate, host=host, timeout=timeout, **overrides)
         smallest = min(models, key=lambda m: m["size"])
-        return cls(model=smallest["name"], host=host, timeout=timeout)
+        return cls(model=smallest["name"], host=host, timeout=timeout, **overrides)
 
 
 @dataclass
@@ -263,3 +331,13 @@ class RandomModel:
 
 def model_name(model: Model) -> str:
     return getattr(model, "name", model.__class__.__name__)
+
+
+def apply_model_overrides(model: Model, **changes: Any) -> Model:
+    """Apply runtime overrides to an Ollama model; other models pass through."""
+    if not isinstance(model, OllamaModel):
+        return model
+    name = changes.pop("name", None)
+    if name:
+        model.model = str(name)
+    return model.set_options(**changes)

@@ -26,6 +26,7 @@ from .state import (
     HOME,
     PlayerState,
 )
+from .team import formation_slots
 
 KICK_TYPES = {CommandType.PASS, CommandType.SHOOT, CommandType.CLEAR,
               CommandType.GK_DISTRIBUTE}
@@ -62,6 +63,8 @@ class World:
     """The pitch, its occupants, and the laws of motion."""
 
     def __init__(self, teams: list[Any], *, seed: int = 7) -> None:
+        self.formations = {team.side: getattr(team, "formation", "2-1-1")
+                           for team in teams}
         self.players: dict[str, Player] = {}
         self.ball = Ball()
         self.rng = random.Random(seed)
@@ -134,7 +137,9 @@ class World:
         return events
 
     def to_state(self, *, t: float, duration: float, tick: int,
-                 score: dict[str, int], coach: dict[str, str]) -> GameState:
+                 score: dict[str, int], coach: dict[str, str],
+                 tactics: dict[str, str] | None = None,
+                 stats: dict[str, Any] | None = None) -> GameState:
         """Fresh snapshot — safe to hand to ten concurrent threads."""
         return GameState(
             t=t, duration=duration, tick=tick,
@@ -150,6 +155,8 @@ class World:
             ball=BallState(pos=list(self.ball.pos), vel=list(self.ball.vel),
                            owner=self.ball.owner, last_touch=self.ball.last_touch),
             coach=dict(coach),
+            tactics=dict(tactics or {}),
+            stats=dict(stats or {}),
         )
 
     def reset(self) -> None:
@@ -174,17 +181,16 @@ class World:
 
     def start_positions(self) -> dict[str, tuple[float, float]]:
         # Stable formation slots without re-running Team.start_positions().
-        slots = [
-            (-0.94, 0.0), (-0.45, -0.48), (-0.45, 0.48),
-            (0.12, 0.0), (0.55, 0.0),
-        ]
         result: dict[str, tuple[float, float]] = {}
         for team in (HOME, AWAY):
             team_players = sorted(pid for pid, p in self.players.items()
                                   if p.team == team)
+            slots = formation_slots(self.formations.get(team, "2-1-1"))
             direction = ATTACK_DIR[team]
             for i, pid in enumerate(team_players):
-                sx, sy = slots[min(i, len(slots) - 1)]
+                if i >= len(slots):
+                    break
+                _, sx, sy = slots[i]
                 result[pid] = (direction * sx * HALF_LENGTH * 0.88,
                                sy * HALF_WIDTH * 0.82)
         return result

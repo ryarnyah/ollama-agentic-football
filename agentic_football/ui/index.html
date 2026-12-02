@@ -195,6 +195,16 @@
     .chip-badge{width:38px;height:38px;font-size:14px}
     .sidebar{flex-direction:column}
   }
+  /* live tuning panel */
+  .tune-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
+  .tune-grid label{display:flex;flex-direction:column;gap:3px;font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.12em}
+  .tune-grid input,.tune-grid select{width:100%;min-width:0;background:#0a1215;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:5px 6px;font:12px var(--mono)}
+  .tune-grid input:focus,.tune-grid select:focus{outline:1px solid var(--live);border-color:var(--live)}
+  .tune-actions{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+  .tune-actions .btn{padding:5px 10px;font-size:11px}
+  .tune-actions label{flex-direction:row;align-items:center;gap:5px;font-size:10px;color:var(--muted);text-transform:none;letter-spacing:0}
+  .tune-actions input{width:auto}
+  #cfgReadout{font:11px var(--mono);color:var(--muted);line-height:1.5}
 </style>
 </head>
 <body>
@@ -204,7 +214,7 @@
   <header class="header">
     <div class="team-chip home">
       <div class="chip-badge" id="homeBadge">CR</div>
-      <div><div class="chip-name" id="homeName">Home</div><div class="chip-sub">Home side</div></div>
+      <div><div class="chip-name" id="homeName">Home</div><div class="chip-sub" id="homeFormation">Home side</div></div>
     </div>
 
     <div class="score-block">
@@ -218,7 +228,7 @@
 
     <div class="team-chip away">
       <div class="chip-badge" id="awayBadge">AW</div>
-      <div><div class="chip-name" id="awayName">Away</div><div class="chip-sub">Away side</div></div>
+      <div><div class="chip-name" id="awayName">Away</div><div class="chip-sub" id="awayFormation">Away side</div></div>
     </div>
 
     <div class="meta">
@@ -299,6 +309,34 @@
         </div>
       </section>
 
+      <section class="panel card">
+        <h2>Tuning <span class="hint">live · next decision tick</span></h2>
+        <div id="cfgReadout">budget — · timeout — · temperature — · memory —</div>
+        <form id="cfgForm">
+          <div class="tune-grid">
+            <label>Budget (s)<input id="cfgBudget" type="number" min="0.1" step="0.1" placeholder="auto"></label>
+            <label>Timeout (s)<input id="cfgTimeout" type="number" min="0.1" step="0.1" placeholder="auto"></label>
+            <label>Temperature<input id="cfgTemp" type="number" min="0" max="2" step="0.1" placeholder="auto"></label>
+            <label>Memory<input id="cfgMemory" type="number" min="0" step="1" placeholder="auto"></label>
+            <label>Fast threshold<input id="cfgFast" type="number" min="0" max="1" step="0.05" placeholder="auto"></label>
+            <label>Home formation<select id="cfgHomeForm">
+              <option value="2-1-1">2-1-1</option><option value="1-1-2">1-1-2</option>
+              <option value="1-2-1">1-2-1</option><option value="1-3-0">1-3-0</option>
+              <option value="2-2-0">2-2-0</option><option value="3-1-0">3-1-0</option>
+            </select></label>
+            <label>Away formation<select id="cfgAwayForm">
+              <option value="2-1-1">2-1-1</option><option value="1-1-2">1-1-2</option>
+              <option value="1-2-1">1-2-1</option><option value="1-3-0">1-3-0</option>
+              <option value="2-2-0">2-2-0</option><option value="3-1-0">3-1-0</option>
+            </select></label>
+          </div>
+          <div class="tune-actions">
+            <button class="btn primary" type="submit" aria-label="Apply tuning live">Apply</button>
+            <span class="hint">prompts adapt automatically</span>
+          </div>
+        </form>
+      </section>
+
     </aside>
   </div>
 </div>
@@ -316,6 +354,7 @@ const $ = id => document.getElementById(id);
 const canvas = $('pitch'), ctx = canvas.getContext('2d');
 const el = {
   homeBadge:$('homeBadge'), homeName:$('homeName'), homeScore:$('homeScore'),
+  homeFormation:$('homeFormation'), awayFormation:$('awayFormation'),
   awayBadge:$('awayBadge'), awayName:$('awayName'), awayScore:$('awayScore'),
   clock:$('clock'), status:$('status'), statusText:$('statusText'),
   tickPill:$('tickPill'), tickVal:$('tickVal'), connChip:$('connChip'),
@@ -327,7 +366,11 @@ const el = {
   coachHomeLbl:$('coachHomeLbl'), coachAwayLbl:$('coachAwayLbl'),
   connOverlay:$('connOverlay'), connCard:$('connCard'),
   connTitle:$('connTitle'), connSub:$('connSub'),
-  goalBanner:$('goalBanner'), goalText:$('goalText'), goalSub:$('goalSub')
+  goalBanner:$('goalBanner'), goalText:$('goalText'), goalSub:$('goalSub'),
+  cfgReadout:$('cfgReadout'), cfgForm:$('cfgForm'), cfgBudget:$('cfgBudget'),
+  cfgTimeout:$('cfgTimeout'), cfgTemp:$('cfgTemp'), cfgMemory:$('cfgMemory'),
+  cfgFast:$('cfgFast'),
+  cfgHomeForm:$('cfgHomeForm'), cfgAwayForm:$('cfgAwayForm')
 };
 
 /* ---------- app state ---------- */
@@ -450,6 +493,8 @@ function applySnapshot(s){
   el.awayBadge.style.background = away.color || '#4cc9f0';
   el.homeName.textContent = home.name || 'Home';
   el.awayName.textContent = away.name || 'Away';
+  el.homeFormation.textContent = home.formation ? `formation ${home.formation}` : 'Home side';
+  el.awayFormation.textContent = away.formation ? `formation ${away.formation}` : 'Away side';
   el.statHomeLbl.textContent = home.short || 'HOME';
   el.statAwayLbl.textContent = away.short || 'AWAY';
   el.coachHomeLbl.textContent = '● ' + (home.short || 'HOME') + ' · HOME';
@@ -488,6 +533,20 @@ function applySnapshot(s){
   processEvents(s.events || []);
   renderStats(s.stats || {});
 
+  const cfg = s.config || {};
+  if(Object.keys(cfg).length){
+    el.cfgReadout.textContent = `budget ${cfg.budget ?? '—'}s · timeout ${cfg.timeout ?? '—'}s · temperature ${cfg.temperature ?? '—'} · memory ${cfg.memory ?? '—'} · fast ≥ ${cfg.fast_threshold ?? '—'} · prompts adapt live`;
+    if(document.activeElement !== el.cfgBudget) el.cfgBudget.placeholder = String(cfg.budget ?? '');
+    if(document.activeElement !== el.cfgTimeout) el.cfgTimeout.placeholder = String(cfg.timeout ?? '');
+    if(document.activeElement !== el.cfgTemp) el.cfgTemp.placeholder = String(cfg.temperature ?? '');
+    if(document.activeElement !== el.cfgMemory) el.cfgMemory.placeholder = String(cfg.memory ?? '');
+    if(document.activeElement !== el.cfgFast) el.cfgFast.placeholder = String(cfg.fast_threshold ?? '');
+    if(cfg.formations){
+      if(cfg.formations.home && document.activeElement !== el.cfgHomeForm) el.cfgHomeForm.value = cfg.formations.home;
+      if(cfg.formations.away && document.activeElement !== el.cfgAwayForm) el.cfgAwayForm.value = cfg.formations.away;
+    }
+  }
+
   const coach = s.coach || {};
   // coach hints are server strings -> always textContent, never innerHTML
   el.coachHome.textContent = coach.home || '';
@@ -500,7 +559,8 @@ function applySnapshot(s){
 const TYPE_CLASS = {
   GOAL:'ev-goal', TIMEOUT:'ev-timeout', VALIDATION:'ev-validation', COACH:'ev-coach',
   SAVE:'ev-save', SHOT:'ev-shot', FOUL:'ev-timeout', CARD:'ev-timeout',
-  KICKOFF:'ev-coach', WHISTLE:'ev-default', BALL_OUT:'ev-default'
+  KICKOFF:'ev-coach', WHISTLE:'ev-default', BALL_OUT:'ev-default',
+  CONFIG:'ev-coach', TACTICS:'ev-coach', FORMATION:'ev-coach', RESTART:'ev-default'
 };
 
 function processEvents(events){
@@ -647,6 +707,27 @@ el.speed.addEventListener('input', () => {
     target.textContent = '↗ ' + message;
     input.value = '';
   });
+});
+
+el.cfgForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const payload = {};
+  const number = (node, key) => {
+    const raw = node.value.trim();
+    if(raw !== '') payload[key] = Number(raw);
+  };
+  number(el.cfgBudget, 'budget');
+  number(el.cfgTimeout, 'timeout');
+  number(el.cfgTemp, 'temperature');
+  number(el.cfgMemory, 'memory');
+  number(el.cfgFast, 'fast_threshold');
+  postJSON('/api/config', payload);
+  postJSON('/api/formation', {team:'home', formation:el.cfgHomeForm.value});
+  postJSON('/api/formation', {team:'away', formation:el.cfgAwayForm.value});
+  const banner = el.cfgReadout;
+  const old = banner.textContent;
+  banner.textContent = '↗ applying tuning…';
+  setTimeout(() => { banner.textContent = old; }, 900);
 });
 
 /* =========================================================================
@@ -841,10 +922,11 @@ function drawPlayer(p){
   }
 
   // role label
-  if(p.role){
+  const shownRole = p.roleNow || p.role;
+  if(shownRole){
     ctx.font = `${Math.max(8,Math.round(9*d))}px ${MONO}`;
     ctx.fillStyle = 'rgba(235,250,250,.78)';
-    ctx.fillText(String(p.role).toUpperCase(), px, py + r + 9*d);
+    ctx.fillText(String(shownRole).toUpperCase(), px, py + r + 9*d);
   }
 
   // last command floating tag
