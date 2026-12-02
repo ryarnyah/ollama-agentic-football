@@ -313,7 +313,7 @@ class Agent:
             # json is already imported at module level (line 5)
             # Log prompt and response for debugging this player to per-player log file
             import os
-            log_dir = os.path.join(os.path.dirname(__file__), "..", "..", "debug_logs")
+            log_dir = os.path.join(os.path.dirname(__file__), "..", "debug_logs")
             os.makedirs(log_dir, exist_ok=True)
             log_file = os.path.join(log_dir, f"{self.player_id or 'unknown'}.log")
             with open(log_file, "a") as f:
@@ -335,7 +335,7 @@ class Agent:
         # Log response in debug mode
         if self.debug_mode:
             import os
-            log_dir = os.path.join(os.path.dirname(__file__), "..", "..", "debug_logs")
+            log_dir = os.path.join(os.path.dirname(__file__), "..", "debug_logs")
             log_file = os.path.join(log_dir, f"{self.player_id or 'unknown'}.log")
             with open(log_file, "a") as f:
                 f.write(f"RESPONSE: {raw}\n")

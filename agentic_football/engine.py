@@ -32,6 +32,7 @@ class MatchConfig:
     real_time: bool = True
     frame_every: int = 3
     log_path: str | None = None
+    debug_log: bool = False
     warm_models: bool = False
     stagger_away: float = 2.0  # spread local LLM load across the decision tick
     tackle_speed_threshold: float = 6.0  # ball speed above which no tackle stat
@@ -43,8 +44,8 @@ class Match:
 
     def __init__(self, home: Team, away: Team, config: MatchConfig | None = None) -> None:
         self.config = config or MatchConfig()
-        self.home = home.bind(HOME)
-        self.away = away.bind(AWAY)
+        self.home = home.bind(HOME, debug_log=config.debug_log if config else False)
+        self.away = away.bind(AWAY, debug_log=config.debug_log if config else False)
         self.teams = {HOME: self.home, AWAY: self.away}
         self.agents = {**self.home.agents, **self.away.agents}
         self.player_configs = {
