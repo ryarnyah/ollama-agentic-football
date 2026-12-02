@@ -421,7 +421,15 @@ class World:
         _, winner = min(candidates, key=lambda item: item[0])
         previous = ball.last_touch
         if previous and previous in self.players and self.players[previous].team != winner.team:
-            if speed < self.tackle_speed_threshold and math.dist(self.players[previous].pos, winner.pos) < self.tackle_distance_threshold:
+            # Tackle when ball is loose OR when tackle succeeds in taking possession
+            tackle_condition = (
+                # Ball was loose and tackle won possession
+                speed < self.tackle_speed_threshold and math.dist(self.players[previous].pos, winner.pos) < self.tackle_distance_threshold
+                # OR tackle while ball was owned (now changes possession)
+                or (ball.owner is not None and winner.id != ball.owner and
+                    math.dist(self.players[previous].pos, winner.pos) < self.tackle_distance_threshold)
+            )
+            if tackle_condition:
                 self.stats[winner.team]["tackles"] += 1
                 events.append({"type": "TACKLE", "team": winner.team,
                                "player": winner.id})
