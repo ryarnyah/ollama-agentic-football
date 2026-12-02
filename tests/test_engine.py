@@ -88,7 +88,9 @@ class EngineTests(unittest.TestCase):
         match.world.ball.vel = [0.0, 2.0]
         match.world.ball.last_touch = "H4"
         match.step(1 / 60)
-        self.assertTrue(any(e["type"] == "RESTART" for e in match.events))
+        # Ball bounces off the touchline, no RESTART event
+        restart = [e for e in match.events if e["type"] == "RESTART"]
+        self.assertEqual(len(restart), 0)
         match.close()
 
     def test_coach_channel_and_control(self):

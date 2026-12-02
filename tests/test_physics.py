@@ -96,11 +96,11 @@ class PhysicsTests(unittest.TestCase):
         world.ball.last_touch = "H4"
         world.ball.shield_until = 0.0
         events = world.step(1 / 60, {}, 1.0)
+        # Ball bounces off the touchline instead of going out
         restart = [e for e in events if e["type"] == "RESTART"]
-        self.assertEqual(len(restart), 1)
-        self.assertEqual(restart[0]["kind"], "THROW_IN")
-        self.assertEqual(restart[0]["team"], "away")
-        self.assertGreater(world.ball.pos[1], 0)
+        self.assertEqual(len(restart), 0)
+        # Ball should have bounced and returned into play
+        self.assertLess(abs(world.ball.pos[1]), HALF_WIDTH)
 
     def test_formations_are_mirrored_between_teams(self):
         world = self.make_world()

@@ -378,6 +378,13 @@ class World:
     def _check_lines(self, events: list[dict[str, Any]]) -> bool:
         """Handle goal lines and touchlines. Returns True if play restarted."""
         ball = self.ball
+        # Touchlines: bounce ball instead of going out
+        if abs(ball.pos[1]) > HALF_WIDTH:
+            # Clamp position to boundary and reverse velocity
+            ball.pos[1] = math.copysign(HALF_WIDTH, ball.pos[1])
+            ball.vel[1] = -ball.vel[1] * 0.8  # bounce with some energy loss
+            return False  # no restart, ball is back in play
+        # Goal lines: original behavior (goal kick / throw-in)
         if abs(ball.pos[0]) > HALF_LENGTH:
             scoring_team = HOME if ball.pos[0] > 0 else AWAY
             if abs(ball.pos[1]) <= GOAL_HALF_WIDTH:
@@ -390,14 +397,6 @@ class World:
                 events.append({"type": "RESTART", "kind": "GOAL_KICK",
                                "team": defending})
                 self._restart("GOAL_KICK", defending, ball.pos[1])
-            return True
-        if abs(ball.pos[1]) > HALF_WIDTH:
-            cross_y = ball.pos[1]
-            last = ball.last_touch
-            team = self.players[last].team if last in self.players else HOME
-            other = AWAY if team == HOME else HOME
-            events.append({"type": "RESTART", "kind": "THROW_IN", "team": other})
-            self._restart("THROW_IN", other, cross_y)
             return True
         return False
 
