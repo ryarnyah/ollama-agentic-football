@@ -1,0 +1,468 @@
+"""Deterministic 2D match physics at a fixed 60 Hz timestep.
+
+Units are metres, seconds and m/s. Nothing here calls an LLM: the engine feeds
+one validated AgentCommand per player per step and this module resolves it into
+movement, kicks, possession and goals.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass, field
+from typing import Any
+
+from .commands import AgentCommand, CommandType
+from .state import (
+    ATTACK_DIR,
+    AWAY,
+    GOAL_BOX_LENGTH,
+    GOAL_HALF_WIDTH,
+    HALF_LENGTH,
+    HALF_WIDTH,
+    PENALTY_BOX_LENGTH,
+    BallState,
+    GameState,
+    HOME,
+    PlayerState,
+)
+
+KICK_TYPES = {CommandType.PASS, CommandType.SHOOT, CommandType.CLEAR,
+              CommandType.GK_DISTRIBUTE}
+
+
+@dataclass
+class Ball:
+    pos: list[float] = field(default_factory=lambda: [0.0, 0.0])
+    vel: list[float] = field(default_factory=lambda: [0.0, 0.0])
+    owner: str | None = None
+    last_touch: str | None = None
+    kicker: str | None = None
+    shield_until: float = 0.0
+
+
+@dataclass
+class Player(PlayerState):
+    target: list[float] = field(default_factory=lambda: [0.0, 0.0])
+    intent: str = "IDLE"
+
+
+def _unit(dx: float, dy: float) -> tuple[float, float]:
+    length = math.hypot(dx, dy)
+    if length < 1e-6:
+        return 0.0, 0.0
+    return dx / length, dy / length
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+class World:
+    """The pitch, its occupants, and the laws of motion."""
+
+    def __init__(self, teams: list[Any], *, seed: int = 7) -> None:
+        self.players: dict[str, Player] = {}
+        self.ball = Ball()
+        self.rng = random.Random(seed)
+        self.t = 0.0
+        self.freeze_until = 0.0
+        self.phase = "kickoff"
+        self.stats = {
+            team.side: {"shots": 0, "passes": 0, "tackles": 0, "possession": 0.0}
+            for team in teams
+        }
+        self.names = {team.side: team.name for team in teams}
+        for team in teams:
+            for pid, (x, y) in team.start_positions().items():
+                config = next(p for p in team.players if p.id == pid)
+                self.players[pid] = Player(
+                    id=pid, team=team.side, number=config.number,
+                    role=config.role, pos=[x, y], vel=[0.0, 0.0],
+                    facing=0.0 if team.side == HOME else math.pi,
+                )
+
+    # -------- public API -------------------------------------------------
+
+    def step(self, dt: float, commands: dict[str, AgentCommand], t: float) -> list[dict[str, Any]]:
+        """Advance one physics frame. Returns events produced this frame."""
+        self.t = t
+        events: list[dict[str, Any]] = []
+
+        if t < self.freeze_until:
+            for player in self.players.values():
+                player.vel[0] *= 0.82
+                player.vel[1] *= 0.82
+            self._attach_ball()
+            return events
+
+        self.phase = "play"
+
+        # 1. Translate commands into movement intents.
+        for pid, player in self.players.items():
+            command = commands.get(pid, AgentCommand())
+            player.intent = command.type.value
+            player.target = list(self._intent_target(player, command))
+
+        # 2. Move players, drain/recover stamina.
+        for player in self.players.values():
+            self._move_player(player, dt, player.intent)
+
+        # 3. Keep bodies from overlapping.
+        self._separate_players()
+
+        # 4. Execute kicks (after movement, before ball integration).
+        for pid, player in self.players.items():
+            command = commands.get(pid)
+            if command and command.type in KICK_TYPES and player.has_ball:
+                self._kick(player, command, events)
+
+        # 5. Integrate ball, handle walls/goals/restarts.
+        self._step_ball(dt, events)
+
+        # 6. Possession is claimed by the closest able player.
+        self._claim_ball(events)
+
+        # 7. Mirror ball ownership into player state for the agents and UI.
+        for player in self.players.values():
+            player.has_ball = self.ball.owner == player.id
+        self._attach_ball()
+
+        # 8. Accumulate possession time for stats.
+        if self.ball.owner:
+            self.stats[self.players[self.ball.owner].team]["possession"] += dt
+        return events
+
+    def to_state(self, *, t: float, duration: float, tick: int,
+                 score: dict[str, int], coach: dict[str, str]) -> GameState:
+        """Fresh snapshot — safe to hand to ten concurrent threads."""
+        return GameState(
+            t=t, duration=duration, tick=tick,
+            home_score=score[HOME], away_score=score[AWAY],
+            phase=self.phase,
+            players={pid: PlayerState(
+                id=p.id, team=p.team, number=p.number, role=p.role,
+                pos=list(p.pos), vel=list(p.vel), stamina=p.stamina,
+                facing=p.facing, has_ball=p.has_ball, command=p.command,
+                rationale=p.rationale, last_latency=p.last_latency,
+                timed_out=p.timed_out,
+            ) for pid, p in self.players.items()},
+            ball=BallState(pos=list(self.ball.pos), vel=list(self.ball.vel),
+                           owner=self.ball.owner, last_touch=self.ball.last_touch),
+            coach=dict(coach),
+        )
+
+    def reset(self) -> None:
+        self.ball = Ball()
+        self.t = 0.0
+        self.freeze_until = 0.0
+        self.phase = "kickoff"
+        for team_stats in self.stats.values():
+            team_stats["possession"] = 0.0
+        for player in self.players.values():
+            player.vel = [0.0, 0.0]
+            player.stamina = 1.0
+            player.command = "IDLE"
+            player.rationale = ""
+            player.last_latency = 0.0
+            player.timed_out = False
+        positions = self.start_positions()
+        for pid, (x, y) in positions.items():
+            self.players[pid].pos = [x, y]
+
+    # -------- intents & movement ----------------------------------------
+
+    def start_positions(self) -> dict[str, tuple[float, float]]:
+        # Stable formation slots without re-running Team.start_positions().
+        slots = [
+            (-0.94, 0.0), (-0.45, -0.48), (-0.45, 0.48),
+            (0.12, 0.0), (0.55, 0.0),
+        ]
+        result: dict[str, tuple[float, float]] = {}
+        for team in (HOME, AWAY):
+            team_players = sorted(pid for pid, p in self.players.items()
+                                  if p.team == team)
+            direction = ATTACK_DIR[team]
+            for i, pid in enumerate(team_players):
+                sx, sy = slots[min(i, len(slots) - 1)]
+                result[pid] = (direction * sx * HALF_LENGTH * 0.88,
+                               sy * HALF_WIDTH * 0.82)
+        return result
+
+    def _intent_target(self, player: Player, command: AgentCommand) -> tuple[float, float]:
+        ball = self.ball
+        direction = ATTACK_DIR[player.team]
+        target = command.target
+        if command.type is CommandType.MOVE_TO:
+            return target or (ball.pos[0], ball.pos[1])
+        if command.type is CommandType.DRIBBLE:
+            if target is None:
+                return (player.pos[0] + direction * 12.0, player.pos[1] * 0.6)
+            return target
+        if command.type is CommandType.PRESS_BALL:
+            lead = 0.18 if ball.owner is None else 0.0
+            return (ball.pos[0] + ball.vel[0] * lead,
+                    ball.pos[1] + ball.vel[1] * lead)
+        if command.type is CommandType.TACKLE:
+            owner = ball.owner
+            if owner and owner in self.players:
+                return tuple(self.players[owner].pos)
+            return (ball.pos[0], ball.pos[1])
+        if command.type is CommandType.MARK:
+            if target:
+                return target
+            opponents = [p for p in self.players.values() if p.team != player.team]
+            if opponents:
+                threat = min(opponents, key=lambda p: direction * p.pos[0])
+                return (threat.pos[0] - direction * 1.6, threat.pos[1])
+            return (player.pos[0], player.pos[1])
+        if command.type is CommandType.INTERCEPT:
+            if target:
+                return target
+            lead = min(1.4, math.dist(ball.pos, player.pos) / 12.0)
+            return (ball.pos[0] + ball.vel[0] * lead,
+                    ball.pos[1] + ball.vel[1] * lead)
+        if command.type in KICK_TYPES:
+            # Hold position while striking; follow-through comes from momentum.
+            return (player.pos[0] + direction * 0.5, player.pos[1])
+        return (player.pos[0], player.pos[1])  # IDLE
+
+    def _move_player(self, player: Player, dt: float, intent: str) -> None:
+        dx = player.target[0] - player.pos[0]
+        dy = player.target[1] - player.pos[1]
+        ux, uy = _unit(dx, dy)
+        base = 6.4 if player.role == "GK" else 7.6
+        max_speed = base * (0.62 + 0.38 * player.stamina)
+        if intent == "TACKLE":
+            max_speed *= 1.12
+        if math.dist(player.pos, player.target) < 0.35:
+            ux = uy = 0.0
+        desired = (ux * max_speed, uy * max_speed)
+        accel = 9.0 * (0.65 + 0.35 * player.stamina)
+        for axis in (0, 1):
+            delta = _clamp(desired[axis] - player.vel[axis],
+                           -accel * dt, accel * dt)
+            player.vel[axis] += delta
+        player.pos[0] += player.vel[0] * dt
+        player.pos[1] += player.vel[1] * dt
+
+        direction = ATTACK_DIR[player.team]
+        if player.role == "GK":
+            own_goal = -direction * HALF_LENGTH
+            player.pos[0] = _clamp(
+                player.pos[0],
+                min(own_goal + direction * 1.0, own_goal + direction * PENALTY_BOX_LENGTH),
+                max(own_goal + direction * 1.0, own_goal + direction * PENALTY_BOX_LENGTH),
+            )
+            player.pos[1] = _clamp(player.pos[1], -10.0, 10.0)
+        player.pos[0] = _clamp(player.pos[0], -HALF_LENGTH + 0.3, HALF_LENGTH - 0.3)
+        player.pos[1] = _clamp(player.pos[1], -HALF_WIDTH + 0.3, HALF_WIDTH - 0.3)
+
+        speed = math.hypot(*player.vel)
+        if speed > 0.35:
+            player.facing = math.atan2(player.vel[1], player.vel[0])
+            player.stamina = _clamp(
+                player.stamina - 0.011 * dt * (speed / base) ** 2, 0.15, 1.0
+            )
+        else:
+            player.stamina = _clamp(player.stamina + 0.006 * dt, 0.15, 1.0)
+
+    def _separate_players(self) -> None:
+        ids = list(self.players)
+        min_distance = 0.95
+        for i, first in enumerate(ids):
+            a = self.players[first]
+            for second in ids[i + 1:]:
+                b = self.players[second]
+                dx, dy = b.pos[0] - a.pos[0], b.pos[1] - a.pos[1]
+                distance = math.hypot(dx, dy)
+                if 1e-6 < distance < min_distance:
+                    ux, uy = dx / distance, dy / distance
+                    push = (min_distance - distance) * 0.5
+                    a.pos[0] -= ux * push
+                    a.pos[1] -= uy * push
+                    b.pos[0] += ux * push
+                    b.pos[1] += uy * push
+                    relative = ((b.vel[0] - a.vel[0]) * ux +
+                                (b.vel[1] - a.vel[1]) * uy)
+                    if relative < 0:
+                        a.vel[0] += ux * relative * 0.4
+                        a.vel[1] += uy * relative * 0.4
+                        b.vel[0] -= ux * relative * 0.4
+                        b.vel[1] -= uy * relative * 0.4
+
+    # -------- ball -------------------------------------------------------
+
+    def _kick(self, player: Player, command: AgentCommand,
+              events: list[dict[str, Any]]) -> None:
+        ball = self.ball
+        direction = ATTACK_DIR[player.team]
+        target = command.target
+        feet = [player.pos[0] + math.cos(player.facing) * 0.62,
+                player.pos[1] + math.sin(player.facing) * 0.62]
+        ball.pos = list(feet)
+        if command.type in {CommandType.PASS, CommandType.GK_DISTRIBUTE}:
+            mate = self.players.get(command.target_player_id or "")
+            if mate is None or mate.team != player.team or mate.id == player.id:
+                mates = [p for p in self.players.values()
+                         if p.team == player.team and p.id != player.id]
+                if not mates:
+                    return
+                mate = min(mates, key=lambda p: -direction * p.pos[0])
+            lead = min(0.5, math.dist(player.pos, mate.pos) / 50.0)
+            target = (mate.pos[0] + mate.vel[0] * lead,
+                      mate.pos[1] + mate.vel[1] * lead)
+            distance = math.dist(ball.pos, target)
+            speed = _clamp(distance * 1.12, 8.0, 24.0) * (0.75 + 0.25 * command.power)
+            jitter = self.rng.uniform(-0.018, 0.018)
+            events.append({"type": "PASS", "team": player.team, "player": player.id,
+                           "target": mate.id})
+            self.stats[player.team]["passes"] += 1
+        elif command.type is CommandType.SHOOT:
+            if target is None:
+                target = (direction * HALF_LENGTH, 0.0)
+            distance = math.dist(ball.pos, target)
+            speed = _clamp(26.0 + 7.0 * command.power - distance * 0.10, 18.0, 33.0)
+            jitter = self.rng.uniform(-0.035, 0.035) * (1.0 + (1.0 - player.stamina))
+            events.append({"type": "SHOT", "team": player.team, "player": player.id,
+                           "x": round(target[0], 1), "y": round(target[1], 1)})
+            self.stats[player.team]["shots"] += 1
+        else:  # CLEAR
+            target = target or (direction * HALF_LENGTH * 0.5,
+                                player.pos[1] + 15.0)
+            distance = max(10.0, math.dist(ball.pos, target))
+            speed = _clamp(18.0 + 8.0 * command.power, 18.0, 27.0)
+            jitter = self.rng.uniform(-0.05, 0.05)
+            events.append({"type": "CLEAR", "team": player.team, "player": player.id})
+
+        ux, uy = _unit(target[0] - feet[0], target[1] - feet[1])
+        cosine, sine = math.cos(jitter), math.sin(jitter)
+        rx = ux * cosine - uy * sine
+        ry = ux * sine + uy * cosine
+        ball.vel = [rx * speed, ry * speed]
+        ball.owner = None
+        ball.kicker = player.id
+        ball.last_touch = player.id
+        ball.shield_until = self.t + 0.32
+        player.command = command.type.value
+        player.rationale = command.rationale
+
+    def _step_ball(self, dt: float, events: list[dict[str, Any]]) -> None:
+        # Check the lines first: a dribbled ball can cross the goal line too.
+        if self._check_lines(events):
+            return
+        ball = self.ball
+        if ball.owner is not None:
+            return
+        speed = math.hypot(ball.vel[0], ball.vel[1])
+        if speed > 1e-6:
+            deceleration = (0.42 + 0.018 * speed) * dt
+            new_speed = max(0.0, speed - deceleration)
+            scale = new_speed / speed
+            ball.vel[0] *= scale
+            ball.vel[1] *= scale
+            ball.pos[0] += ball.vel[0] * dt
+            ball.pos[1] += ball.vel[1] * dt
+        self._check_lines(events)
+
+    def _check_lines(self, events: list[dict[str, Any]]) -> bool:
+        """Handle goal lines and touchlines. Returns True if play restarted."""
+        ball = self.ball
+        if abs(ball.pos[0]) > HALF_LENGTH:
+            scoring_team = HOME if ball.pos[0] > 0 else AWAY
+            if abs(ball.pos[1]) <= GOAL_HALF_WIDTH:
+                events.append({"type": "GOAL", "team": scoring_team,
+                               "scorer": ball.last_touch})
+                self._reset_kickoff(conceding=(
+                    AWAY if scoring_team == HOME else HOME))
+            else:
+                defending = AWAY if ball.pos[0] > 0 else HOME
+                events.append({"type": "RESTART", "kind": "GOAL_KICK",
+                               "team": defending})
+                self._restart("GOAL_KICK", defending, ball.pos[1])
+            return True
+        if abs(ball.pos[1]) > HALF_WIDTH:
+            cross_y = ball.pos[1]
+            last = ball.last_touch
+            team = self.players[last].team if last in self.players else HOME
+            other = AWAY if team == HOME else HOME
+            events.append({"type": "RESTART", "kind": "THROW_IN", "team": other})
+            self._restart("THROW_IN", other, cross_y)
+            return True
+        return False
+
+    def _claim_ball(self, events: list[dict[str, Any]]) -> None:
+        ball = self.ball
+        if ball.owner is not None or self.t < ball.shield_until:
+            return
+        speed = math.hypot(ball.vel[0], ball.vel[1])
+        candidates: list[tuple[float, Player]] = []
+        for player in self.players.values():
+            radius = 1.05
+            if speed > 15.0:
+                radius = 0.65
+            if player.role == "GK" and self._in_own_box(player):
+                radius = 1.6
+            distance = math.dist(player.pos, ball.pos)
+            if distance <= radius:
+                bias = 0.25 if player.role == "GK" else 0.0
+                candidates.append((distance - bias, player))
+        if not candidates:
+            return
+        _, winner = min(candidates, key=lambda item: item[0])
+        previous = ball.last_touch
+        if previous and previous in self.players and self.players[previous].team != winner.team:
+            if speed < 4.0 and math.dist(self.players[previous].pos, winner.pos) < 2.5:
+                self.stats[winner.team]["tackles"] += 1
+                events.append({"type": "TACKLE", "team": winner.team,
+                               "player": winner.id})
+        ball.owner = winner.id
+        ball.last_touch = winner.id
+        ball.vel = [0.0, 0.0]
+
+    def _in_own_box(self, player: Player) -> bool:
+        direction = ATTACK_DIR[player.team]
+        own_goal = -direction * HALF_LENGTH
+        depth = direction * (player.pos[0] - own_goal)
+        return 0 <= depth <= GOAL_BOX_LENGTH and abs(player.pos[1]) <= 9.16
+
+    def _attach_ball(self) -> None:
+        if self.ball.owner is None:
+            return
+        owner = self.players[self.ball.owner]
+        x = math.cos(owner.facing) * 0.62
+        y = math.sin(owner.facing) * 0.62
+        self.ball.pos = [owner.pos[0] + x, owner.pos[1] + y]
+        self.ball.vel = list(owner.vel)
+
+    def _reset_kickoff(self, conceding: str) -> None:
+        self.ball = Ball()
+        self.freeze_until = self.t + 0.9
+        self.phase = "kickoff"
+        positions = self.start_positions()
+        for pid, (x, y) in positions.items():
+            self.players[pid].pos = [x, y]
+            self.players[pid].vel = [0.0, 0.0]
+        # Kick off to the conceding side.
+        taker = min((p for p in self.players.values() if p.team == conceding),
+                    key=lambda p: abs(p.pos[0]))
+        self.ball.owner = taker.id
+        self.ball.last_touch = taker.id
+
+    def _restart(self, kind: str, team: str, coordinate: float) -> None:
+        if kind == "THROW_IN":
+            self.ball.pos = [_clamp(coordinate, -HALF_LENGTH + 1, HALF_LENGTH - 1),
+                             _clamp(math.copysign(HALF_WIDTH - 0.5, coordinate or 1),
+                                    -HALF_WIDTH + 0.5, HALF_WIDTH - 0.5)]
+        else:
+            direction = ATTACK_DIR[team]
+            self.ball.pos = [direction * (HALF_LENGTH - 8.0), 0.0]
+        self.ball.vel = [0.0, 0.0]
+        self.ball.shield_until = self.t + 0.25
+        candidates = [p for p in self.players.values() if p.team == team]
+        if candidates:
+            taker = min(candidates, key=lambda p: math.dist(p.pos, self.ball.pos))
+            self.ball.owner = taker.id
+            self.ball.last_touch = taker.id
+        self.freeze_until = self.t + 0.35
+        self.phase = kind.lower()

@@ -1,0 +1,914 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentic Football — Live Broadcast</title>
+<style>
+  :root{
+    --bg:#070b0d; --panel:#0d1518; --panel2:#111b1f; --line:#1d2b30;
+    --text:#e6f1f2; --muted:#7f979c; --dim:#526a70;
+    --home:#ef476f; --away:#4cc9f0;
+    --gold:#ffd43b; --live:#51cf66; --warn:#ffa94d; --bad:#ff6b6b;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;color:var(--text);font-family:var(--sans);
+    background:
+      radial-gradient(1200px 700px at 20% -10%,#102026 0%,transparent 60%),
+      radial-gradient(900px 600px at 100% 0%,#181226 0%,transparent 55%),
+      var(--bg);
+    min-height:100vh;overflow-x:hidden;
+  }
+  .app{display:flex;flex-direction:column;gap:12px;padding:12px;min-height:100vh;max-width:1800px;margin:0 auto}
+
+  /* ---------- header / scoreboard ---------- */
+  .header{
+    display:flex;align-items:center;gap:18px;flex-wrap:wrap;
+    background:linear-gradient(180deg,rgba(22,34,39,.96),rgba(11,18,21,.96));
+    border:1px solid var(--line);border-radius:14px;padding:12px 16px;
+    box-shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  .team-chip{display:flex;align-items:center;gap:10px;min-width:150px}
+  .team-chip.away{flex-direction:row-reverse;text-align:right}
+  .chip-badge{
+    width:46px;height:46px;border-radius:12px;display:grid;place-items:center;
+    font-family:var(--mono);font-weight:800;font-size:17px;color:#08100f;
+    box-shadow:0 0 22px -6px currentColor;border:1px solid rgba(255,255,255,.25);
+  }
+  .chip-name{font-size:13px;font-weight:700;letter-spacing:.02em;line-height:1.2}
+  .chip-sub{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.14em}
+  .score-block{display:flex;align-items:center;gap:12px;margin:0 auto}
+  .score{font-family:var(--mono);font-size:44px;font-weight:800;letter-spacing:.02em;white-space:nowrap;line-height:1}
+  .score .sep{color:var(--dim);margin:0 6px;font-weight:400}
+  .score .h{color:var(--home)} .score .a{color:var(--away)}
+  .clock-block{text-align:center;min-width:120px}
+  .clock{font-family:var(--mono);font-size:30px;font-weight:700;letter-spacing:.04em}
+  .clock-label{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.18em}
+  .status{display:inline-flex;align-items:center;gap:7px;margin-top:4px;font-size:11px;font-weight:800;letter-spacing:.14em}
+  .status-dot{width:9px;height:9px;border-radius:50%;background:var(--dim);box-shadow:0 0 0 3px rgba(255,255,255,.05)}
+  .status.live{color:var(--live)} .status.live .status-dot{background:var(--live);animation:pulse 1.6s infinite}
+  .status.paused{color:var(--warn)} .status.paused .status-dot{background:var(--warn)}
+  .status.finished{color:var(--bad)} .status.finished .status-dot{background:var(--bad)}
+  .status.idle{color:var(--muted)}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(81,207,102,.5)}50%{box-shadow:0 0 0 8px rgba(81,207,102,0)}}
+
+  .meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .pill{
+    font-family:var(--mono);font-size:11px;color:var(--muted);
+    background:#0b1316;border:1px solid var(--line);border-radius:999px;padding:6px 10px;
+  }
+  .pill strong{color:var(--text)}
+  .pill.pulse{animation:tickPulse .45s ease-out}
+  @keyframes tickPulse{0%{transform:scale(1.18);color:var(--gold);border-color:var(--gold)}100%{transform:scale(1)}}
+  .ollama-badge{
+    display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;letter-spacing:.08em;
+    color:#cbd5d6;background:#151f22;border:1px solid #2a3a3f;border-radius:999px;padding:5px 10px;
+  }
+  .ollama-badge::before{content:"";width:7px;height:7px;border-radius:2px;background:#a3e635;transform:rotate(45deg)}
+  .conn-chip{font-size:10px;font-weight:800;letter-spacing:.12em;padding:4px 8px;border-radius:6px;background:#1b262a;color:var(--muted)}
+  .conn-chip.online{color:var(--live)} .conn-chip.connecting{color:var(--warn)} .conn-chip.offline{color:var(--bad)}
+
+  .progress{height:3px;background:#0c1417;border-radius:3px;overflow:hidden;margin-top:10px}
+  .progress > i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--home),var(--away));transition:width .2s linear}
+
+  /* ---------- controls ---------- */
+  .controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  button,input,select{font-family:inherit}
+  .btn{
+    appearance:none;border:1px solid #2a3a3f;background:#162226;color:var(--text);
+    border-radius:9px;padding:8px 14px;font-size:12px;font-weight:700;cursor:pointer;
+    transition:background .15s,border-color .15s,transform .05s;
+  }
+  .btn:hover{background:#1e2e33;border-color:#3c5259}
+  .btn:active{transform:translateY(1px)}
+  .btn:focus-visible,input:focus-visible{outline:2px solid var(--away);outline-offset:2px}
+  .btn.primary{background:linear-gradient(180deg,#2f9e64,#237c4e);border-color:#3cb86f;color:#f2fff6}
+  .btn.primary:hover{background:linear-gradient(180deg,#38b474,#2a8d59)}
+  .btn.ghost{background:transparent}
+  .speed{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted)}
+  .speed input[type=range]{width:120px;accent-color:var(--away);cursor:pointer}
+  .speed output{font-family:var(--mono);color:var(--text);min-width:40px;text-align:right}
+
+  /* ---------- layout ---------- */
+  .main{display:grid;grid-template-columns:minmax(0,1fr) 350px;gap:12px;flex:1;min-height:0}
+  .card{background:linear-gradient(180deg,rgba(16,25,29,.96),rgba(10,17,20,.96));border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+  .pitch-wrap{position:relative;overflow:hidden;min-height:460px}
+  #pitch{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .conn-overlay{
+    position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;
+    background:rgba(5,10,12,.62);backdrop-filter:blur(2px);z-index:4;
+  }
+  .conn-overlay[hidden]{display:none}
+  .conn-card{text-align:center;padding:20px 26px;border:1px solid var(--line);border-radius:12px;background:rgba(10,18,21,.9)}
+  .conn-card .spin{width:26px;height:26px;margin:0 auto 10px;border:3px solid #2b3b40;border-top-color:var(--away);border-radius:50%;animation:spin .9s linear infinite}
+  .conn-card.offline .spin{animation:none;border-color:var(--bad);opacity:.7}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .conn-card b{display:block;font-size:13px;letter-spacing:.04em}
+  .conn-card span{display:block;font-size:11px;color:var(--muted);margin-top:4px}
+
+  .goal-banner{
+    position:absolute;left:50%;top:18%;transform:translate(-50%,-50%) scale(.6);
+    z-index:6;pointer-events:none;opacity:0;text-align:center;
+  }
+  .goal-banner.show{animation:goalIn 3s ease both}
+  .goal-banner .gb-main{
+    font-family:var(--mono);font-weight:900;font-size:clamp(34px,7vw,78px);letter-spacing:.12em;
+    color:var(--gold);text-shadow:0 0 24px rgba(255,212,59,.65),0 4px 0 #7a5c00,0 10px 30px rgba(0,0,0,.7);
+  }
+  .goal-banner .gb-sub{font-size:12px;letter-spacing:.32em;text-transform:uppercase;color:#fff;margin-top:6px;text-shadow:0 2px 8px #000}
+  @keyframes goalIn{
+    0%{opacity:0;transform:translate(-50%,-50%) scale(.5)}
+    10%,72%{opacity:1;transform:translate(-50%,-50%) scale(1)}
+    82%{opacity:1;transform:translate(-50%,-50%) scale(1.04)}
+    100%{opacity:0;transform:translate(-50%,-60%) scale(1)}
+  }
+
+  /* ---------- sidebar ---------- */
+  .sidebar{display:flex;flex-direction:column;gap:12px;min-height:0}
+  .panel{display:flex;flex-direction:column;min-height:0;padding:12px}
+  .panel h2{
+    margin:0 0 10px;font-size:11px;font-weight:800;letter-spacing:.2em;color:var(--muted);text-transform:uppercase;
+    display:flex;align-items:center;justify-content:space-between;
+  }
+  .panel h2 .hint{font-size:9px;letter-spacing:.08em;color:var(--dim);font-weight:600;text-transform:none}
+  .feed{flex:1;max-height:340px;min-height:150px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding-right:4px;scrollbar-width:thin;scrollbar-color:#2b3d42 transparent}
+  .feed::-webkit-scrollbar{width:6px} .feed::-webkit-scrollbar-thumb{background:#2b3d42;border-radius:6px}
+  .feed-item{
+    display:grid;grid-template-columns:46px 1fr;gap:8px;align-items:start;
+    padding:7px 8px;border-radius:8px;background:#0b1417;border-left:3px solid #34505a;font-size:12px;line-height:1.35;
+  }
+  .feed-item .ev-time{font-family:var(--mono);font-size:10px;color:var(--dim);padding-top:1px}
+  .feed-item .ev-type{display:block;font-size:9px;font-weight:800;letter-spacing:.12em;margin-bottom:2px;color:#9fc2c9}
+  .feed-item .ev-text{color:#dbe9ea;word-break:break-word}
+  .feed-item.ev-goal{border-left-color:var(--gold);background:rgba(255,212,59,.08)}
+  .feed-item.ev-goal .ev-type{color:var(--gold)}
+  .feed-item.ev-timeout{border-left-color:var(--warn);background:rgba(255,169,77,.07)}
+  .feed-item.ev-timeout .ev-type{color:var(--warn)}
+  .feed-item.ev-validation{border-left-color:#b197fc;background:rgba(177,151,252,.07)}
+  .feed-item.ev-validation .ev-type{color:#b197fc}
+  .feed-item.ev-coach{border-left-color:var(--away);background:rgba(76,201,240,.07)}
+  .feed-item.ev-coach .ev-type{color:var(--away)}
+  .feed-item.ev-save{border-left-color:#63e6be;background:rgba(99,230,190,.07)}
+  .feed-item.ev-save .ev-type{color:#63e6be}
+  .feed-item.ev-shot{border-left-color:#ff922b}
+  .feed-item.ev-shot .ev-type{color:#ff922b}
+  .feed-empty{font-size:11px;color:var(--dim);padding:10px 4px}
+
+  .stat-cols,.stat-row{display:grid;grid-template-columns:1fr 78px 78px;gap:6px;align-items:center}
+  .stat-cols{font-size:9px;letter-spacing:.12em;color:var(--dim);text-transform:uppercase;padding:0 0 6px;border-bottom:1px solid var(--line)}
+  .stat-cols span:nth-child(2){color:var(--home);text-align:right}
+  .stat-cols span:nth-child(3){color:var(--away);text-align:right}
+  .stat-row{padding:5px 0;font-size:11px}
+  .stat-row .label{color:#a9c0c4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stat-cell{display:flex;align-items:center;gap:5px;justify-content:flex-end}
+  .stat-cell .bar{position:relative;width:44px;height:5px;border-radius:4px;background:#1b292e;overflow:hidden;flex:none}
+  .stat-cell .bar > i{position:absolute;inset:0 auto 0 0;width:0;border-radius:4px;transition:width .25s ease}
+  .stat-row.home .bar > i{background:var(--home)} .stat-row.away .bar > i{background:var(--away)}
+  .stat-cell .val{font-family:var(--mono);font-size:10px;color:var(--text);min-width:34px;text-align:right}
+
+  .coach-row{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
+  .coach-row:first-of-type{border-top:0;margin-top:0;padding-top:0}
+  .coach-head{display:flex;justify-content:space-between;align-items:center;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
+  .coach-head .h{color:var(--home)} .coach-head .a{color:var(--away)}
+  .coach-current{font-size:11px;color:#b9cfd2;margin:5px 0 7px;min-height:15px;word-break:break-word}
+  .coach-current em{color:var(--dim);font-style:italic}
+  .coach-form{display:flex;gap:6px}
+  .coach-form input{
+    flex:1;min-width:0;background:#0a1215;border:1px solid #25363b;border-radius:8px;
+    color:var(--text);font-size:11px;padding:7px 9px;
+  }
+  .coach-form input::placeholder{color:var(--dim)}
+  .coach-form .btn{padding:7px 10px;font-size:11px}
+
+  @media (max-width:980px){
+    .main{grid-template-columns:1fr}
+    .sidebar{flex-direction:row;flex-wrap:wrap}
+    .panel{flex:1 1 300px}
+    .feed{max-height:260px}
+  }
+  @media (max-width:620px){
+    .score{font-size:34px} .clock{font-size:24px} .team-chip{min-width:110px}
+    .chip-badge{width:38px;height:38px;font-size:14px}
+    .sidebar{flex-direction:column}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ======================= SCOREBOARD ======================= -->
+  <header class="header">
+    <div class="team-chip home">
+      <div class="chip-badge" id="homeBadge">CR</div>
+      <div><div class="chip-name" id="homeName">Home</div><div class="chip-sub">Home side</div></div>
+    </div>
+
+    <div class="score-block">
+      <div class="score"><span class="h" id="homeScore">0</span><span class="sep">:</span><span class="a" id="awayScore">0</span></div>
+      <div class="clock-block">
+        <div class="clock" id="clock">00:00</div>
+        <div class="clock-label">Match clock</div>
+        <div class="status idle" id="status"><span class="status-dot"></span><span id="statusText">IDLE</span></div>
+      </div>
+    </div>
+
+    <div class="team-chip away">
+      <div class="chip-badge" id="awayBadge">AW</div>
+      <div><div class="chip-name" id="awayName">Away</div><div class="chip-sub">Away side</div></div>
+    </div>
+
+    <div class="meta">
+      <span class="pill pulse" id="tickPill">TICK&nbsp;<strong id="tickVal">0</strong></span>
+      <span class="conn-chip connecting" id="connChip">CONNECTING</span>
+      <span class="ollama-badge">ollama</span>
+    </div>
+
+    <div class="controls">
+      <button class="btn primary" id="playBtn" aria-label="Start or pause the match">▶ Start</button>
+      <button class="btn" id="resetBtn" aria-label="Reset the match">Reset</button>
+      <button class="btn ghost" id="restartBtn" aria-label="Restart the match">Restart</button>
+      <label class="speed">Speed
+        <input type="range" id="speed" min="0.25" max="4" step="0.25" value="1" aria-label="Simulation speed from 0.25x to 4x">
+        <output id="speedOut" for="speed">1.00x</output>
+      </label>
+    </div>
+
+    <div class="progress" aria-hidden="true"><i id="progressBar"></i></div>
+  </header>
+
+  <!-- ======================= MAIN ======================= -->
+  <div class="main">
+
+    <!-- pitch -->
+    <section class="card pitch-wrap" aria-label="Live football pitch">
+      <canvas id="pitch" role="img" aria-label="Top-down view of the live 5-a-side match"></canvas>
+
+      <div class="conn-overlay" id="connOverlay">
+        <div class="conn-card" id="connCard">
+          <div class="spin"></div>
+          <b id="connTitle">Connecting to match feed…</b>
+          <span id="connSub">Trying to reach the live WebSocket server.</span>
+        </div>
+      </div>
+
+      <div class="goal-banner" id="goalBanner" aria-live="assertive">
+        <div class="gb-main" id="goalText">GOAL!</div>
+        <div class="gb-sub" id="goalSub">live</div>
+      </div>
+    </section>
+
+    <!-- sidebar -->
+    <aside class="sidebar">
+
+      <section class="panel card">
+        <h2>Match Feed <span class="hint" id="feedCount">0 events</span></h2>
+        <div class="feed" id="feed" aria-live="polite" aria-label="Match commentary feed">
+          <div class="feed-empty">Waiting for match events…</div>
+        </div>
+      </section>
+
+      <section class="panel card">
+        <h2>Team Stats <span class="hint">live</span></h2>
+        <div class="stat-cols"><span>Metric</span><span id="statHomeLbl">HOME</span><span id="statAwayLbl">AWAY</span></div>
+        <div id="statRows"></div>
+      </section>
+
+      <section class="panel card">
+        <h2>Coach Channel <span class="hint">hints only · agents stay autonomous</span></h2>
+
+        <div class="coach-row">
+          <div class="coach-head"><span class="h" id="coachHomeLbl">● HOME</span><span>hint</span></div>
+          <div class="coach-current" id="coachHome"><em>No hint yet</em></div>
+          <form class="coach-form" id="coachHomeForm">
+            <input id="coachHomeInput" type="text" maxlength="160" placeholder="e.g. press higher up" aria-label="Coach hint for the home team">
+            <button class="btn" type="submit" aria-label="Send coach hint to the home team">Send</button>
+          </form>
+        </div>
+
+        <div class="coach-row">
+          <div class="coach-head"><span class="a" id="coachAwayLbl">● AWAY</span><span>hint</span></div>
+          <div class="coach-current" id="coachAway"><em>No hint yet</em></div>
+          <form class="coach-form" id="coachAwayForm">
+            <input id="coachAwayInput" type="text" maxlength="160" placeholder="e.g. sit deep and counter" aria-label="Coach hint for the away team">
+            <button class="btn" type="submit" aria-label="Send coach hint to the away team">Send</button>
+          </form>
+        </div>
+      </section>
+
+    </aside>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* =========================================================================
+   Agentic Football broadcast overlay — dependency-free.
+   Data arrives over ws://<host>/ws (or GET /api/state on load/reconnect).
+   Nothing from the server is ever inserted via innerHTML.
+   ========================================================================= */
+
+/* ---------- DOM refs ---------- */
+const $ = id => document.getElementById(id);
+const canvas = $('pitch'), ctx = canvas.getContext('2d');
+const el = {
+  homeBadge:$('homeBadge'), homeName:$('homeName'), homeScore:$('homeScore'),
+  awayBadge:$('awayBadge'), awayName:$('awayName'), awayScore:$('awayScore'),
+  clock:$('clock'), status:$('status'), statusText:$('statusText'),
+  tickPill:$('tickPill'), tickVal:$('tickVal'), connChip:$('connChip'),
+  progressBar:$('progressBar'), playBtn:$('playBtn'), resetBtn:$('resetBtn'),
+  restartBtn:$('restartBtn'), speed:$('speed'), speedOut:$('speedOut'),
+  feed:$('feed'), feedCount:$('feedCount'), statRows:$('statRows'),
+  statHomeLbl:$('statHomeLbl'), statAwayLbl:$('statAwayLbl'),
+  coachHome:$('coachHome'), coachAway:$('coachAway'),
+  coachHomeLbl:$('coachHomeLbl'), coachAwayLbl:$('coachAwayLbl'),
+  connOverlay:$('connOverlay'), connCard:$('connCard'),
+  connTitle:$('connTitle'), connSub:$('connSub'),
+  goalBanner:$('goalBanner'), goalText:$('goalText'), goalSub:$('goalSub')
+};
+
+/* ---------- app state ---------- */
+let snapshot = null;               // latest snapshot from the server
+let lastTick = -1;                 // for the tick pulse
+let ballTrail = [];                // last ~20 ball positions (client-side only)
+const MAX_TRAIL = 20;
+const seenEvents = new Set();      // dedupe key: t|type|text
+let feedItems = [];                // newest first, capped at 60
+const MAX_FEED = 60;
+let ws = null, reconnectDelay = 500, reconnectTimer = null, goalTimer = null;
+let speed = 1;
+
+/* ---------- pitch geometry (metres) ---------- */
+const W = { xMin:-52.5, xMax:52.5, yMin:-34, yMax:34 };
+const PW = W.xMax - W.xMin, PH = W.yMax - W.yMin;
+const view = { scale:1, cx:0, cy:0, w:1, h:1, dpr:1 };
+
+const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const mmss = s => {
+  s = Math.max(0, Math.floor(s || 0));
+  return String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0');
+};
+const contrast = hex => {
+  // pick readable ink for a jersey colour
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if(!m) return '#08100f';
+  const n = parseInt(m[1],16);
+  const lum = (0.299*(n>>16&255) + 0.587*(n>>8&255) + 0.114*(n&255))/255;
+  return lum > 0.62 ? '#08100f' : '#f4ffff';
+};
+const teamColor = team => (snapshot && snapshot[team] && snapshot[team].color) || (team==='home' ? '#ef476f' : '#4cc9f0');
+
+/* =========================================================================
+   NETWORK
+   ========================================================================= */
+function setConnection(state){
+  el.connChip.textContent = state.toUpperCase();
+  el.connChip.className = 'conn-chip ' + state;
+  el.connOverlay.hidden = state === 'online';
+  el.connCard.classList.toggle('offline', state === 'offline');
+  if(state === 'connecting'){
+    el.connTitle.textContent = 'Connecting to match feed…';
+    el.connSub.textContent = 'Trying to reach the live WebSocket server.';
+  }else if(state === 'offline'){
+    el.connTitle.textContent = 'Broadcast offline';
+    el.connSub.textContent = 'The server is unreachable — retrying automatically.';
+  }
+}
+
+async function fetchState(){
+  try{
+    const r = await fetch('/api/state',{cache:'no-store'});
+    if(r.ok) applySnapshot(await r.json());
+  }catch(_){ /* server may be down; WebSocket retry handles it */ }
+}
+
+async function postJSON(url, body){
+  try{
+    await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  }catch(_){ /* best effort — the next snapshot reflects reality */ }
+}
+
+function sendControl(action, sp){
+  postJSON('/api/control',{action:action, speed:sp == null ? speed : sp});
+}
+
+function connect(){
+  clearTimeout(reconnectTimer);
+  setConnection('connecting');
+  let url;
+  try{
+    url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+    const sock = new WebSocket(url);
+    ws = sock;
+    sock.onopen = () => {
+      reconnectDelay = 500;
+      setConnection('online');
+      fetchState(); // resync after reconnect
+    };
+    sock.onmessage = ev => {
+      try{
+        const data = JSON.parse(ev.data);
+        if(data && data.type === 'snapshot') applySnapshot(data);
+      }catch(_){ /* ignore malformed frame */ }
+    };
+    sock.onerror = () => { try{ sock.close(); }catch(_){} };
+    sock.onclose = () => {
+      if(ws !== sock) return;
+      setConnection('offline');
+      const wait = reconnectDelay + Math.random()*250;
+      reconnectDelay = Math.min(reconnectDelay*2, 10000); // exponential backoff, capped
+      reconnectTimer = setTimeout(connect, wait);
+    };
+  }catch(_){
+    setConnection('offline');
+    reconnectTimer = setTimeout(connect, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay*2, 10000);
+  }
+}
+
+/* =========================================================================
+   SNAPSHOT APPLICATION
+   ========================================================================= */
+function applySnapshot(s){
+  if(!s || typeof s !== 'object') return;
+  snapshot = s;
+  const home = s.home || {}, away = s.away || {};
+
+  // keep team colours reactive (colours come from the snapshot, never hard-coded here)
+  document.documentElement.style.setProperty('--home', home.color || '#ef476f');
+  document.documentElement.style.setProperty('--away', away.color || '#4cc9f0');
+
+  el.homeScore.textContent = String(home.score ?? 0);
+  el.awayScore.textContent = String(away.score ?? 0);
+  el.homeBadge.textContent = home.short || 'H';
+  el.awayBadge.textContent = away.short || 'A';
+  el.homeBadge.style.background = home.color || '#ef476f';
+  el.awayBadge.style.background = away.color || '#4cc9f0';
+  el.homeName.textContent = home.name || 'Home';
+  el.awayName.textContent = away.name || 'Away';
+  el.statHomeLbl.textContent = home.short || 'HOME';
+  el.statAwayLbl.textContent = away.short || 'AWAY';
+  el.coachHomeLbl.textContent = '● ' + (home.short || 'HOME') + ' · HOME';
+  el.coachAwayLbl.textContent = '● ' + (away.short || 'AWAY') + ' · AWAY';
+
+  el.clock.textContent = mmss(s.t);
+  el.progressBar.style.width = clamp((s.t||0)/(s.duration||1)*100,0,100) + '%';
+  el.tickVal.textContent = String(s.tick ?? 0);
+
+  const status = s.status || 'idle';
+  const map = {running:'LIVE', paused:'PAUSED', finished:'FINAL', idle:'IDLE'};
+  el.status.className = 'status ' + status;
+  el.statusText.textContent = map[status] || status.toUpperCase();
+  el.playBtn.textContent = status === 'running' ? '❚❚ Pause' : '▶ Start';
+  el.playBtn.setAttribute('aria-label', status === 'running' ? 'Pause the match' : 'Start the match');
+  el.playBtn.classList.toggle('primary', status !== 'running');
+
+  // tick pulse
+  if(typeof s.tick === 'number' && s.tick > lastTick){
+    if(lastTick >= 0){ // don't pulse on the very first snapshot
+      el.tickPill.classList.remove('pulse'); void el.tickPill.offsetWidth; el.tickPill.classList.add('pulse');
+    }
+    lastTick = s.tick;
+  }
+
+  // ball trail
+  const b = s.ball;
+  if(b && Number.isFinite(b.x) && Number.isFinite(b.y)){
+    const last = ballTrail[ballTrail.length-1];
+    if(!last || Math.hypot(last.x-b.x, last.y-b.y) > 0.01){
+      ballTrail.push({x:b.x, y:b.y});
+      if(ballTrail.length > MAX_TRAIL) ballTrail.shift();
+    }
+  }
+
+  processEvents(s.events || []);
+  renderStats(s.stats || {});
+
+  const coach = s.coach || {};
+  // coach hints are server strings -> always textContent, never innerHTML
+  el.coachHome.textContent = coach.home || '';
+  if(!coach.home){ el.coachHome.textContent = ''; el.coachHome.appendChild(Object.assign(document.createElement('em'),{textContent:'No hint yet'})); }
+  el.coachAway.textContent = coach.away || '';
+  if(!coach.away){ el.coachAway.textContent = ''; el.coachAway.appendChild(Object.assign(document.createElement('em'),{textContent:'No hint yet'})); }
+}
+
+/* ---------- commentary feed ---------- */
+const TYPE_CLASS = {
+  GOAL:'ev-goal', TIMEOUT:'ev-timeout', VALIDATION:'ev-validation', COACH:'ev-coach',
+  SAVE:'ev-save', SHOT:'ev-shot', FOUL:'ev-timeout', CARD:'ev-timeout',
+  KICKOFF:'ev-coach', WHISTLE:'ev-default', BALL_OUT:'ev-default'
+};
+
+function processEvents(events){
+  let added = false;
+  for(const e of events){
+    if(!e) continue;
+    const key = `${e.t}|${e.type}|${e.text}`;
+    if(seenEvents.has(key)) continue;
+    seenEvents.add(key);
+    feedItems.unshift(e);
+    if(String(e.type).toUpperCase() === 'GOAL') showGoal(e);
+    added = true;
+  }
+  if(!added) return;
+  if(feedItems.length > MAX_FEED){
+    for(const old of feedItems.splice(MAX_FEED)){
+      seenEvents.delete(`${old.t}|${old.type}|${old.text}`);
+    }
+  }
+  renderFeed();
+}
+
+function renderFeed(){
+  const frag = document.createDocumentFragment();
+  if(!feedItems.length){
+    const empty = document.createElement('div');
+    empty.className = 'feed-empty';
+    empty.textContent = 'Waiting for match events…';
+    frag.appendChild(empty);
+  }
+  for(const e of feedItems){
+    const row = document.createElement('div');
+    row.className = 'feed-item ' + (TYPE_CLASS[String(e.type||'').toUpperCase()] || 'ev-default');
+
+    const time = document.createElement('span');
+    time.className = 'ev-time';
+    time.textContent = mmss(e.t);
+
+    const body = document.createElement('div');
+    const type = document.createElement('span');
+    type.className = 'ev-type';
+    type.textContent = String(e.type || 'EVENT').toUpperCase();
+    const text = document.createElement('span');
+    text.className = 'ev-text';
+    text.textContent = String(e.text ?? ''); // never innerHTML from the server
+    body.appendChild(type); body.appendChild(text);
+
+    row.appendChild(time); row.appendChild(body);
+    frag.appendChild(row);
+  }
+  el.feed.replaceChildren(frag);
+  el.feed.scrollTop = 0;
+  el.feedCount.textContent = feedItems.length + (feedItems.length === 1 ? ' event' : ' events');
+}
+
+/* ---------- goal banner ---------- */
+function showGoal(e){
+  el.goalText.textContent = String(e.text || 'GOAL!');
+  const team = (snapshot && snapshot[e.team]) || {};
+  el.goalSub.textContent = (team.name || String(e.team || 'TEAM').toUpperCase()) + ' · scores';
+  el.goalBanner.classList.remove('show');
+  void el.goalBanner.offsetWidth; // restart the CSS animation
+  el.goalBanner.classList.add('show');
+  clearTimeout(goalTimer);
+  goalTimer = setTimeout(() => el.goalBanner.classList.remove('show'), 3000);
+}
+
+/* =========================================================================
+   TEAM STATS
+   ========================================================================= */
+const METRICS = [
+  {label:'Shots',      get:s=>s.shots||0,           fmt:v=>String(Math.round(v))},
+  {label:'Passes',     get:s=>s.passes||0,          fmt:v=>String(Math.round(v))},
+  {label:'Decisions',  get:s=>s.decisions||0,       fmt:v=>String(Math.round(v))},
+  {label:'Timeouts',   get:s=>s.timeouts||0,        fmt:v=>String(Math.round(v))},
+  {label:'Avg latency',get:s=>(s.avgLatency||0)*1000, fmt:v=>Math.round(v)+'ms'},
+  {label:'Possession', get:s=>(s.possession||0)*100, fmt:v=>Math.round(v)+'%'}
+];
+const statRefs = [];
+
+function initStats(){
+  const frag = document.createDocumentFragment();
+  METRICS.forEach((m,i) => {
+    const row = document.createElement('div');
+    row.className = 'stat-row';
+    const label = document.createElement('div');
+    label.className = 'label'; label.textContent = m.label;
+    row.appendChild(label);
+    const cells = [];
+    ['home','away'].forEach(team => {
+      const cell = document.createElement('div');
+      cell.className = 'stat-cell ' + team;
+      const bar = document.createElement('div'); bar.className = 'bar';
+      const fill = document.createElement('i');
+      bar.appendChild(fill);
+      const val = document.createElement('span'); val.className = 'val'; val.textContent = '—';
+      cell.appendChild(bar); cell.appendChild(val);
+      row.appendChild(cell);
+      cells.push({fill,val});
+    });
+    frag.appendChild(row);
+    statRefs[i] = cells;
+  });
+  el.statRows.replaceChildren(frag);
+}
+
+function renderStats(stats){
+  const home = stats.home || {}, away = stats.away || {};
+  METRICS.forEach((m,i) => {
+    const hv = m.get(home), av = m.get(away);
+    const max = Math.max(hv, av, m.label === 'Possession' ? 100 : 0.0001);
+    const refs = statRefs[i];
+    refs[0].fill.style.width = clamp(hv/max*100,0,100) + '%';
+    refs[1].fill.style.width = clamp(av/max*100,0,100) + '%';
+    refs[0].val.textContent = m.fmt(hv);
+    refs[1].val.textContent = m.fmt(av);
+  });
+}
+
+/* =========================================================================
+   CONTROL WIRING
+   ========================================================================= */
+el.playBtn.addEventListener('click', () => {
+  const running = snapshot && snapshot.status === 'running';
+  sendControl(running ? 'pause' : 'start');
+});
+el.resetBtn.addEventListener('click', () => sendControl('reset'));
+el.restartBtn.addEventListener('click', () => sendControl('restart'));
+el.speed.addEventListener('input', () => {
+  speed = parseFloat(el.speed.value) || 1;
+  el.speedOut.textContent = speed.toFixed(2) + 'x';
+  // apply the new speed while preserving the current play state
+  const running = snapshot && snapshot.status === 'running';
+  sendControl(running ? 'start' : 'pause', speed);
+});
+[['coachHomeForm','coachHomeInput','home'],['coachAwayForm','coachAwayInput','away']].forEach(([formId,inputId,team]) => {
+  $(formId).addEventListener('submit', ev => {
+    ev.preventDefault();
+    const input = $(inputId), message = input.value.trim();
+    if(!message) return;
+    postJSON('/api/coach',{team:team, message:message});
+    // optimistic local echo; the authoritative value arrives in the next snapshot
+    const target = team === 'home' ? el.coachHome : el.coachAway;
+    target.textContent = '↗ ' + message;
+    input.value = '';
+  });
+});
+
+/* =========================================================================
+   CANVAS RENDERING
+   ========================================================================= */
+function updateView(){
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(rect.width * dpr));
+  const h = Math.max(1, Math.round(rect.height * dpr));
+  if(canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
+  view.w = w; view.h = h; view.dpr = dpr;
+  const margin = 30 * dpr; // room for goals + labels
+  const scale = Math.min((w - 2*margin)/PW, (h - 2*margin)/PH);
+  view.scale = scale > 0 ? scale : 1;
+  view.cx = w/2; view.cy = h/2;
+}
+const sx = x => view.cx + x * view.scale;
+const sy = y => view.cy + y * view.scale;
+
+function roundRect(x,y,w,h,r){
+  r = Math.min(r, w/2, h/2);
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+function drawGround(){
+  ctx.fillStyle = '#070e0b';
+  ctx.fillRect(0,0,view.w,view.h);
+  const L=sx(W.xMin), R=sx(W.xMax), T=sy(W.yMin), B=sy(W.yMax);
+  // mowing stripes (clipped to the pitch)
+  ctx.save();
+  ctx.beginPath(); ctx.rect(L,T,R-L,B-T); ctx.clip();
+  const stripes = 12;
+  for(let i=0;i<stripes;i++){
+    ctx.fillStyle = i%2 ? '#17371f' : '#1c4026';
+    const x0 = L + (R-L)*i/stripes;
+    const x1 = L + (R-L)*(i+1)/stripes;
+    ctx.fillRect(x0,T,x1-x0,B-T);
+  }
+  // subtle vignette
+  const g = ctx.createRadialGradient(view.cx,view.cy,PW*view.scale*0.15,view.cx,view.cy,PW*view.scale*0.75);
+  g.addColorStop(0,'rgba(255,255,255,.03)'); g.addColorStop(1,'rgba(0,0,0,.28)');
+  ctx.fillStyle = g; ctx.fillRect(L,T,R-L,B-T);
+  ctx.restore();
+}
+
+function drawLines(){
+  const lw = Math.max(1, 1.4*view.dpr);
+  ctx.strokeStyle = 'rgba(240,255,245,.86)';
+  ctx.lineWidth = lw;
+  const L=sx(W.xMin), R=sx(W.xMax), T=sy(W.yMin), B=sy(W.yMax);
+  ctx.strokeRect(L,T,R-L,B-T);
+
+  // halfway line + centre circle
+  ctx.beginPath(); ctx.moveTo(sx(0),T); ctx.lineTo(sx(0),B); ctx.stroke();
+  ctx.beginPath(); ctx.arc(sx(0),sy(0),9.15*view.scale,0,Math.PI*2); ctx.stroke();
+  ctx.fillStyle = 'rgba(240,255,245,.9)';
+  ctx.beginPath(); ctx.arc(sx(0),sy(0),lw*1.6,0,Math.PI*2); ctx.fill();
+
+  // penalty + six-yard boxes, spots and the "D" arcs
+  const boxD=16.5, boxHalf=20.16, sixD=5.5, sixHalf=9.16, spotX=41.5, r=9.15;
+  const box = (x1,y1,x2,y2) => ctx.strokeRect(sx(Math.min(x1,x2)),sy(Math.min(y1,y2)),Math.abs(x2-x1)*view.scale,Math.abs(y2-y1)*view.scale);
+  [1,-1].forEach(s => {
+    box(s*52.5, -boxHalf, s*(52.5-boxD), boxHalf);
+    box(s*52.5, -sixHalf, s*(52.5-sixD), sixHalf);
+    ctx.beginPath(); ctx.arc(sx(s*spotX),sy(0),lw*1.6,0,Math.PI*2); ctx.fill();
+  });
+  // right arc: visible part of a circle around (41.5,0) beyond x=36
+  const aR = Math.acos((36-spotX)/r);
+  ctx.beginPath(); ctx.arc(sx(spotX),sy(0),r*view.scale,-aR,aR); ctx.stroke();
+  // left arc: visible part around (-41.5,0) beyond x=-36
+  const aL = Math.acos((( -52.5+boxD) + spotX)/r); // acos(5.5/9.15)
+  ctx.beginPath(); ctx.arc(sx(-spotX),sy(0),r*view.scale,aL,Math.PI*2-aL); ctx.stroke();
+
+  // corner arcs (radius 1m)
+  const cr = 1*view.scale;
+  ctx.beginPath(); ctx.arc(L,T,cr,0,Math.PI/2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(R,T,cr,Math.PI/2,Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.arc(R,B,cr,Math.PI,Math.PI*1.5); ctx.stroke();
+  ctx.beginPath(); ctx.arc(L,B,cr,Math.PI*1.5,Math.PI*2); ctx.stroke();
+
+  // goals drawn just outside the goal lines
+  const depth = 2.1*view.scale, gh = 3.66*view.scale;
+  [1,-1].forEach(s => {
+    const gx = sx(s*52.5), x2 = gx + s*depth;
+    const x0 = Math.min(gx,x2);
+    ctx.fillStyle = 'rgba(220,240,235,.10)';
+    ctx.fillRect(x0, sy(-3.66), depth, gh*2);
+    ctx.strokeStyle = 'rgba(255,255,255,.9)';
+    ctx.strokeRect(x0, sy(-3.66), depth, gh*2);
+    // net mesh
+    ctx.strokeStyle = 'rgba(255,255,255,.22)'; ctx.lineWidth = 1;
+    for(let k=1;k<6;k++){
+      const nx = x0 + depth*k/6;
+      ctx.beginPath(); ctx.moveTo(nx,sy(-3.66)); ctx.lineTo(nx,sy(3.66)); ctx.stroke();
+    }
+    for(let k=1;k<8;k++){
+      const ny = sy(-3.66) + gh*2*k/8;
+      ctx.beginPath(); ctx.moveTo(x0,ny); ctx.lineTo(x0+depth,ny); ctx.stroke();
+    }
+    ctx.lineWidth = lw;
+  });
+}
+
+function drawBall(){
+  if(!snapshot || !snapshot.ball) return;
+  const b = snapshot.ball;
+  if(!Number.isFinite(b.x) || !Number.isFinite(b.y)) return;
+  const d = view.dpr;
+
+  // fading trail
+  for(let i=0;i<ballTrail.length;i++){
+    const p = ballTrail[i], f = (i+1)/ballTrail.length;
+    ctx.beginPath();
+    ctx.arc(sx(p.x), sy(p.y), Math.max(1.5*d, 0.42*view.scale*f), 0, Math.PI*2);
+    ctx.fillStyle = `rgba(255,255,255,${0.05 + 0.35*f*f})`;
+    ctx.fill();
+  }
+
+  const bx=sx(b.x), by=sy(b.y), br=Math.max(3.4*d, 0.55*view.scale);
+  ctx.save();
+  ctx.shadowColor = 'rgba(255,255,255,.95)'; ctx.shadowBlur = 16*d;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(bx,by,br,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 1*d;
+  ctx.beginPath(); ctx.arc(bx,by,br,0,Math.PI*2); ctx.stroke();
+}
+
+function drawPlayer(p){
+  const d = view.dpr;
+  const px=sx(p.x), py=sy(p.y);
+  if(!Number.isFinite(px) || !Number.isFinite(py)) return;
+  const color = teamColor(p.team);
+  const r = Math.max(5.5*d, 1.05*view.scale);
+  const own = (snapshot.ball && snapshot.ball.owner === p.id) || p.hasBall;
+
+  // disc with shadow
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 7*d; ctx.shadowOffsetY = 2*d;
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(px,py,r,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.3*d;
+  ctx.beginPath(); ctx.arc(px,py,r,0,Math.PI*2); ctx.stroke();
+
+  // jersey number
+  ctx.fillStyle = contrast(color);
+  ctx.font = `700 ${Math.max(8,Math.round(r*1.05))}px ${MONO}`;
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(String(p.number ?? ''), px, py + 0.5*d);
+
+  // stamina ring
+  const sr = r + 3*d;
+  ctx.strokeStyle = 'rgba(255,255,255,.14)'; ctx.lineWidth = 2*d;
+  ctx.beginPath(); ctx.arc(px,py,sr,0,Math.PI*2); ctx.stroke();
+  const st = clamp(Number(p.stamina ?? 1),0,1);
+  ctx.strokeStyle = st < 0.25 ? '#ff6b6b' : (st < 0.5 ? '#ffa94d' : 'rgba(255,255,255,.8)');
+  ctx.beginPath(); ctx.arc(px,py,sr,-Math.PI/2,-Math.PI/2+Math.PI*2*st); ctx.stroke();
+
+  // ball owner highlight (rotating dashed ring)
+  if(own){
+    ctx.save();
+    ctx.setLineDash([3*d,3*d]);
+    ctx.lineDashOffset = -(performance.now()/55) % (6*d);
+    ctx.strokeStyle = '#ffd43b'; ctx.lineWidth = 2.2*d;
+    ctx.beginPath(); ctx.arc(px,py,r+6.5*d,0,Math.PI*2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // direction arrow from velocity
+  const sp = Math.hypot(p.vx||0, p.vy||0);
+  if(sp > 0.2){
+    const ux=(p.vx||0)/sp, uy=(p.vy||0)/sp;
+    const len = r + (5 + Math.min(sp,8))*d;
+    const ex=px+ux*len, ey=py+uy*len;
+    ctx.strokeStyle='rgba(255,255,255,.9)'; ctx.lineWidth=1.6*d;
+    ctx.beginPath(); ctx.moveTo(px+ux*(r+3*d), py+uy*(r+3*d)); ctx.lineTo(ex,ey); ctx.stroke();
+    const ah=4.5*d;
+    ctx.fillStyle='rgba(255,255,255,.95)';
+    ctx.beginPath();
+    ctx.moveTo(ex,ey);
+    ctx.lineTo(ex-ux*ah - uy*ah*0.6, ey-uy*ah + ux*ah*0.6);
+    ctx.lineTo(ex-ux*ah + uy*ah*0.6, ey-uy*ah - ux*ah*0.6);
+    ctx.closePath(); ctx.fill();
+  }
+
+  // role label
+  if(p.role){
+    ctx.font = `${Math.max(8,Math.round(9*d))}px ${MONO}`;
+    ctx.fillStyle = 'rgba(235,250,250,.78)';
+    ctx.fillText(String(p.role).toUpperCase(), px, py + r + 9*d);
+  }
+
+  // last command floating tag
+  if(p.command){
+    const font = `${Math.max(9,Math.round(10*d))}px ${MONO}`;
+    ctx.font = font;
+    const label = String(p.command);
+    const tw = ctx.measureText(label).width;
+    const pad = 5*d, bh = 14*d, bw = tw + pad*2;
+    const bx = px - bw/2, by = py - r - 8*d - bh;
+    roundRect(bx,by,bw,bh,3*d);
+    ctx.fillStyle = 'rgba(6,12,14,.88)'; ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 1*d;
+    ctx.save(); ctx.globalAlpha = .75; ctx.stroke(); ctx.restore();
+    ctx.fillStyle = '#e2f0f1'; ctx.textBaseline='middle';
+    ctx.fillText(label, px, by + bh/2 + 0.5*d);
+  }
+
+  // timed-out agent marker
+  if(p.timedOut){
+    ctx.fillStyle = '#ff6b6b';
+    ctx.beginPath(); ctx.arc(px+r*0.75, py-r*0.75, 2.6*d, 0, Math.PI*2); ctx.fill();
+  }
+}
+
+function drawHud(){
+  // compass / attack direction hints, purely cosmetic
+  const d = view.dpr;
+  ctx.font = `700 ${Math.round(10*d)}px ${MONO}`;
+  ctx.fillStyle = 'rgba(255,255,255,.35)';
+  ctx.textAlign='left'; ctx.textBaseline='top';
+  const home = snapshot && snapshot.home ? snapshot.home : {};
+  const away = snapshot && snapshot.away ? snapshot.away : {};
+  ctx.fillText('← ' + (away.short||'AWAY') + ' ATTACKS', sx(W.xMin)+8*d, sy(W.yMin)+8*d);
+  ctx.textAlign='right';
+  ctx.fillText((home.short||'HOME') + ' ATTACKS →', sx(W.xMax)-8*d, sy(W.yMin)+8*d);
+}
+
+function frame(){
+  updateView();
+  if(snapshot){
+    drawGround();
+    drawLines();
+    drawBall();
+    const players = snapshot.players || [];
+    // draw non-owners first so the owner tag/ring sits on top
+    const ownerId = snapshot.ball && snapshot.ball.owner;
+    players.filter(p => p.id !== ownerId && !p.hasBall).forEach(drawPlayer);
+    players.filter(p => p.id === ownerId || p.hasBall).forEach(drawPlayer);
+    drawHud();
+  }else{
+    ctx.fillStyle = '#070e0b'; ctx.fillRect(0,0,view.w,view.h);
+  }
+  requestAnimationFrame(frame);
+}
+
+/* =========================================================================
+   BOOT
+   ========================================================================= */
+initStats();
+setConnection('connecting');
+fetchState();
+connect();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
