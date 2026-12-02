@@ -26,19 +26,19 @@ team = Team(
             ),
             fast_rules=True,
         ),
-        PlayerConfig(role="DEF", number=1, name="Iron", fast_rules=True, model=OllamaModel("driaforall/tiny-agent-a:0.5b"),
+        PlayerConfig(role="DEF", number=1, name="Iron", fast_rules=True, model=OllamaModel("lfm3:latest"),
                      system_prompt="Mark the closest forward. Step up to intercept "
                                    "when the opponent receives with their back to goal."),
-        PlayerConfig(role="DEF", number=2, name="Stone", fast_rules=True, model=OllamaModel("driaforall/tiny-agent-a:0.5b"),
+        PlayerConfig(role="DEF", number=2, name="Stone", fast_rules=True, model=OllamaModel("lfm3:latest"),
                      system_prompt="Cover the far post. Clear any ball into the box. "
                                    "Never dribble in your own penalty area."),
-        PlayerConfig(role="MID", number=3, name="Engine", fast_rules=True, model=OllamaModel("driaforall/tiny-agent-a:0.5b"),
+        PlayerConfig(role="MID", number=3, name="Engine", fast_rules=True, model=OllamaModel("lfm3:latest"),
                      system_prompt="You are the metronome. Offer short passing lanes, "
                                    "recycle possession and press immediately after losing it."),
         PlayerConfig(
             role="STR", number=4, name="Blade",
             # A different model can be chosen per role — just like BedrockModel.
-            model=OllamaModel("driaforall/tiny-agent-a:0.5b", options={"temperature": 0,
+            model=OllamaModel("lfm3:latest", options={"temperature": 0,
                                                        "num_predict": 72},
                               timeout=1.0),
             system_prompt="Run between the last defender and the goalkeeper. "
