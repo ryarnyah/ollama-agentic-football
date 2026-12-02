@@ -197,8 +197,8 @@ class RuntimeConfigTests(unittest.TestCase):
         self.assertEqual(result["temperature"], 0.8)
         self.assertEqual(result["memory"], 0)
         self.assertFalse(result["memory_enabled"])
-        self.assertEqual(result["dynamic_prompts"], 10)
-        agent = next(iter(match.agents.values()))
+
+    def test_http_config_and_formation_endpoints(self):
         self.assertEqual(agent.model.timeout, 1.25)
         self.assertEqual(agent.model.options["temperature"], 0.8)
         self.assertFalse(agent.memory.enabled)

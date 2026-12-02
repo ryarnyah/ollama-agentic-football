@@ -489,7 +489,6 @@ class Match:
             "fast_players": sum(1 for p in self.player_configs.values()
                                 if p.fast_rules),
             "fast_threshold": self.teams[HOME].fast_threshold,
-            "dynamic_prompts": len(self.agents),
             "formations": {side: self.teams[side].formation
                            for side in (HOME, AWAY)},
             "models": sorted({m.name for m in models}),
