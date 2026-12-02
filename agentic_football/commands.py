@@ -266,7 +266,7 @@ def validate_command(command: AgentCommand, state: GameState,
 
     if cmd.type is CommandType.TACKLE:
         opponents = state.team_players(state.other_team(team))
-        near = [p for p in opponents if math.dist(me.pos, p.pos) < 6.0]
+        near = [p for p in opponents if math.dist(me.pos, p.pos) < 8.0]
         if not near or not (ball.owner in {p.id for p in near}):
             return repair(CommandType.PRESS_BALL, "no opponent to tackle nearby",
                           target=(ball.pos[0], ball.pos[1]))

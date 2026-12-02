@@ -62,7 +62,9 @@ def _clamp(value: float, low: float, high: float) -> float:
 class World:
     """The pitch, its occupants, and the laws of motion."""
 
-    def __init__(self, teams: list[Any], *, seed: int = 7) -> None:
+    def __init__(self, teams: list[Any], *, seed: int = 7,
+                 tackle_speed_threshold: float = 6.0,
+                 tackle_distance_threshold: float = 4.0) -> None:
         self.formations = {team.side: getattr(team, "formation", "2-1-1")
                            for team in teams}
         self.players: dict[str, Player] = {}
@@ -71,6 +73,8 @@ class World:
         self.t = 0.0
         self.freeze_until = 0.0
         self.phase = "kickoff"
+        self.tackle_speed_threshold = tackle_speed_threshold
+        self.tackle_distance_threshold = tackle_distance_threshold
         self.stats = {
             team.side: {"shots": 0, "passes": 0, "tackles": 0, "possession": 0.0}
             for team in teams
@@ -418,7 +422,7 @@ class World:
         _, winner = min(candidates, key=lambda item: item[0])
         previous = ball.last_touch
         if previous and previous in self.players and self.players[previous].team != winner.team:
-            if speed < 4.0 and math.dist(self.players[previous].pos, winner.pos) < 2.5:
+            if speed < self.tackle_speed_threshold and math.dist(self.players[previous].pos, winner.pos) < self.tackle_distance_threshold:
                 self.stats[winner.team]["tackles"] += 1
                 events.append({"type": "TACKLE", "team": winner.team,
                                "player": winner.id})

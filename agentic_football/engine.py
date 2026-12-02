@@ -34,6 +34,8 @@ class MatchConfig:
     log_path: str | None = None
     warm_models: bool = False
     stagger_away: float = 2.0  # spread local LLM load across the decision tick
+    tackle_speed_threshold: float = 6.0  # ball speed above which no tackle stat
+    tackle_distance_threshold: float = 4.0  # max distance (m) for tackle count
 
 
 class Match:
@@ -48,7 +50,9 @@ class Match:
         self.player_configs = {
             p.id: p for team in (self.home, self.away) for p in team.players
         }
-        self.world = World([self.home, self.away], seed=self.config.seed)
+        self.world = World([self.home, self.away], seed=self.config.seed,
+                   tackle_speed_threshold=self.config.tackle_speed_threshold,
+                   tackle_distance_threshold=self.config.tackle_distance_threshold)
         self.score = {HOME: 0, AWAY: 0}
         self.coach = {HOME: self.home.coach_message, AWAY: self.away.coach_message}
         self.tactics = {HOME: self.home.tactics, AWAY: self.away.tactics}

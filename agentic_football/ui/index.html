@@ -636,6 +636,7 @@ const METRICS = [
   {label:'Passes',     get:s=>s.passes||0,          fmt:v=>String(Math.round(v))},
   {label:'Decisions',  get:s=>s.decisions||0,       fmt:v=>String(Math.round(v))},
   {label:'Timeouts',   get:s=>s.timeouts||0,        fmt:v=>String(Math.round(v))},
+  {label:'Tackles',    get:s=>s.tackles||0,         fmt:v=>String(Math.round(v))},
   {label:'Avg latency',get:s=>(s.avgLatency||0)*1000, fmt:v=>Math.round(v)+'ms'},
   {label:'Possession', get:s=>(s.possession||0)*100, fmt:v=>Math.round(v)+'%'}
 ];
