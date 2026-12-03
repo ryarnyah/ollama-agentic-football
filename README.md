@@ -262,7 +262,7 @@ Replays use the same UI with frames read from the NDJSON log.
   possession capture (tighter for fast balls, wider for keepers), shield time
   after a kick so the kicker cannot immediately recapture;
 - player-player separation, possession changes/tackles, goals, goal kicks and
-  throw-ins, kickoff restarts after goals;
+  touchline bounces, kickoff restarts after goals;
 - seeded RNG for reproducible matches.
 
 The pitch is 105 × 68 m; home attacks +x, away attacks -x. There is no offside
@@ -310,9 +310,10 @@ tests/            unittest suite (no Ollama required)
 python -m unittest discover -s tests -v
 ```
 
-32 tests cover command parsing/validation, physics (goals, possession,
-movement, restarts), engine lifecycle/timeouts/coach channel/logging and the
-public API. They use `CallableModel`, so no Ollama daemon is needed.
+47 tests cover command parsing/validation, physics (goals, possession,
+movement, tackles, restarts), engine lifecycle/timeouts/coach channel/logging,
+configuration layers, dynamic prompts, formations and the public API. They use
+`CallableModel`, so no Ollama daemon is needed.
 
 ## Troubleshooting
 
@@ -325,5 +326,10 @@ public API. They use `CallableModel`, so no Ollama daemon is needed.
   `AgentCommand.parse` still validates the output.
 - **Dashboard shows "offline".** Install `websockets` (included in the
   dependencies) and make sure port 8000 is free.
-- **No goals.** With all ten players calling a slow model on 2 s ticks, most
-  commands will be IDLE. Use the fast rules or scripted mode, or a faster model.
+- **Agents never shoot.** With a slow model on short ticks, commands often
+  time out. The validation layer converts "chase" commands by a ball carrier
+  into `SHOOT` within 45 m and the fast rule shoots within 35 m / inside the
+  box; the dynamic prompt also says "SHOOT NOW" in range. Raise `--budget` and
+  `--tick`, use `fast_rules=True` for routine roles, or a faster model.
+- **`debug_mode=True`** writes `debug_logs/<player>.log` with each prompt and
+  parsed response — useful for seeing why an agent chose a command.
