@@ -32,7 +32,8 @@ KICK_TYPES = {CommandType.PASS, CommandType.SHOOT, CommandType.CLEAR,
               CommandType.GK_DISTRIBUTE}
 
 BALL_RADIUS = 0.11
-WALL_RESTITUTION = 0.8
+WALL_RESTITUTION = 0.7   # normal component after a bounce
+WALL_FRICTION = 0.85     # tangential component loses speed to the surface
 X_LIMIT = HALF_LENGTH - BALL_RADIUS
 Y_LIMIT = HALF_WIDTH - BALL_RADIUS
 
@@ -447,12 +448,16 @@ class World:
             return True
 
         # Touchlines and the goal line outside the posts: always bounce.
+        # Both the normal (restitution) and tangential (friction) components
+        # lose energy so a rebound is noticeably slower than the approach.
         if abs(ball.pos[0]) > HALF_LENGTH:
             ball.pos[0] = math.copysign(HALF_LENGTH, ball.pos[0])
             ball.vel[0] = -ball.vel[0] * WALL_RESTITUTION
+            ball.vel[1] *= WALL_FRICTION
         if abs(ball.pos[1]) > HALF_WIDTH:
             ball.pos[1] = math.copysign(HALF_WIDTH, ball.pos[1])
             ball.vel[1] = -ball.vel[1] * WALL_RESTITUTION
+            ball.vel[0] *= WALL_FRICTION
 
         # Final invariant: even a driver-ball at high speed stays on the pitch.
         ball.pos[0] = _clamp(ball.pos[0], -X_LIMIT, X_LIMIT)
