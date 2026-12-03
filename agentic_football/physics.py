@@ -81,6 +81,7 @@ class World:
         self.phase = "kickoff"
         self.tackle_speed_threshold = tackle_speed_threshold
         self.tackle_distance_threshold = tackle_distance_threshold
+        self.last_tackle_t = -10.0   # cooldown so possession cannot flip each frame
         self.stats = {
             team.side: {"shots": 0, "passes": 0, "tackles": 0, "possession": 0.0}
             for team in teams
@@ -173,6 +174,7 @@ class World:
         self.ball = Ball()
         self.t = 0.0
         self.freeze_until = 0.0
+        self.last_tackle_t = -10.0
         self.phase = "kickoff"
         for team_stats in self.stats.values():
             team_stats["possession"] = 0.0
@@ -472,7 +474,7 @@ class World:
             # tackles were never registered.  A defender with TACKLE intent
             # within the tackle radius now wins the ball cleanly.
             carrier = self.players.get(ball.owner)
-            if carrier is not None:
+            if carrier is not None and self.t - self.last_tackle_t >= 1.0:
                 tackler = next(
                     (p for p in self.players.values()
                      if p.team != carrier.team and p.intent == "TACKLE"
@@ -480,12 +482,16 @@ class World:
                     None,
                 )
                 if tackler is not None:
+                    self.last_tackle_t = self.t
                     self.stats[tackler.team]["tackles"] += 1
                     events.append({"type": "TACKLE", "team": tackler.team,
                                    "player": tackler.id})
                     ball.owner = tackler.id
                     ball.last_touch = tackler.id
                     ball.vel = [0.0, 0.0]
+                    # Brief protection so the new carrier cannot be tackled
+                    # straight back on the following frame.
+                    ball.shield_until = self.t + 0.6
             return
         # A keeper in their own six-yard box may smother a shot immediately.
         # The short post-kick shield only stops an outfield player from

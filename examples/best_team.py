@@ -1,5 +1,4 @@
-"""Pure Python team: every player can shoot when possible, and the goalkeeper
-narrows the shooting angle and smothers shots in the six-yard box.
+"""Pure Python team: high press, quick distribution, and a shot-taking GK.
 
 Run:
     agentic-football play --home examples/best_team.py --away examples/best_team.py \
@@ -9,7 +8,7 @@ from typing import Any
 
 from agentic_football import CallableModel, PlayerConfig, Team
 from agentic_football import AgentCommand
-from agentic_football.state import HALF_LENGTH
+from agentic_football.state import HALF_LENGTH, GOAL_HALF_WIDTH
 
 
 # ---------------------------------------------------------------------------
@@ -21,58 +20,70 @@ def _distance(me: dict[str, Any], other: dict[str, Any]) -> float:
     return ((me["x"] - other["x"]) ** 2 + (me["y"] - other["y"]) ** 2) ** 0.5
 
 
-def _tackle_if_close(view: dict[str, Any], tackling_distance: float = 5.0) -> AgentCommand | None:
-    """Return a TACKLE command if the closest opponent is within reach AND has the ball, else None."""
-    if not view["opp"]:
-        return None
+def _ball_carrier(view: dict[str, Any]) -> dict[str, Any] | None:
+    """The opponent currently carrying the ball, if any."""
+    owner = view["ball"].get("owner")
+    return next((o for o in view.get("opp", []) if o.get("id") == owner), None)
+
+
+def _tackle_if_close(view: dict[str, Any], tackling_distance: float = 6.0) -> AgentCommand | None:
+    """Tackle the actual ball carrier when within reach.
+
+    Picking the *closest* opponent and hoping they have the ball misses the
+    carrier whenever a team-mate of theirs is nearer.  We go straight for the
+    player who owns the ball; a loose ball near an opponent can also be won.
+    """
     me = view["you"]
-    closest = min(view["opp"], key=lambda o: _distance(me, o))
-    # A player brief has `ball` (bool) and `id` — there is no `owner` key.
-    opponent_has_ball = (
-        closest.get("ball", False)
-        or view["ball"].get("owner") == closest.get("id")
-    )
-    if _distance(me, closest) < tackling_distance and opponent_has_ball:
+    carrier = _ball_carrier(view)
+    candidates: list[tuple[float, dict[str, Any]]] = []
+    if carrier is not None:
+        candidates.append((_distance(me, carrier), carrier))
+    else:
+        # Loose ball: challenge the nearest opponent to it.
+        bx, by = view["ball"]["x"], view["ball"]["y"]
+        for o in view.get("opp", []):
+            d = math_dist(o["x"], o["y"], bx, by)
+            if d < 8.0:
+                candidates.append((_distance(me, o), o))
+    if not candidates:
+        return None
+    dist, target = min(candidates, key=lambda item: item[0])
+    if dist < tackling_distance:
         return AgentCommand(
             type="TACKLE",
-            target=[closest["x"], closest["y"]],
-            rationale="pounce on the ball carrier",
+            target=[target["x"], target["y"]],
+            rationale="win the ball off the carrier",
         )
     return None
 
 
+def math_dist(ax: float, ay: float, bx: float, by: float) -> float:
+    return ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
+
+
 def _predict_ball_position(view: dict[str, Any], time: float = 1.0) -> tuple[float, float]:
-    """Extrapolate ball position assuming constant velocity."""
     ball = view["ball"]
-    future_x = ball["x"] + ball.get("vx", 0.0) * time
-    future_y = ball["y"] + ball.get("vy", 0.0) * time
-    return future_x, future_y
+    return (ball["x"] + ball.get("vx", 0.0) * time,
+            ball["y"] + ball.get("vy", 0.0) * time)
 
 
 def _shoot_if_in_range(view: dict[str, Any]) -> AgentCommand | None:
-    """Shoot when in range; only aim around the GK when it is in the shot lane."""
+    """Shoot from range, aiming away from the keeper only when it blocks."""
     if not view["you"]["ball"]:
         return None
     me = view["you"]
     goal_dist = abs(me["x"] - 52.5 * me["attack_dir"])
-    if goal_dist >= 40:               # shooting zone (extended range)
+    if goal_dist >= 40:
         return None
-    opponent_gk = next(
-        (o for o in view.get("opp", []) if o.get("role") == "GK"), None
-    )
+    gk = next((o for o in view.get("opp", []) if o.get("role") == "GK"), None)
     aim_y = 0.0
-    if opponent_gk:
-        ball_x, goal_x = me["x"], 52.5 * me["attack_dir"]
-        gk_x = opponent_gk.get("x", 0.0)
-        gk_y = opponent_gk.get("y", 0.0)
-        # Only the keeper closer to the goal than the shooter and roughly on
-        # the shot line actually blocks the view of goal.
-        gk_in_lane = (
-            abs(goal_x - gk_x) < abs(goal_x - ball_x)
-            and abs(gk_y - me["y"]) < 5.0
-        )
+    if gk:
+        goal_x = 52.5 * me["attack_dir"]
+        gx, gy = gk.get("x", 0.0), gk.get("y", 0.0)
+        gk_in_lane = (abs(goal_x - gx) < abs(goal_x - me["x"])
+                      and abs(gy - me["y"]) < 5.0)
         if gk_in_lane:
-            aim_y = -3.0 if gk_y >= 0 else 3.0
+            aim_y = -(GOAL_HALF_WIDTH - 0.6) if gy >= 0 else (GOAL_HALF_WIDTH - 0.6)
     return AgentCommand(
         type="SHOOT",
         target=[52.5 * me["attack_dir"], aim_y],
@@ -82,124 +93,117 @@ def _shoot_if_in_range(view: dict[str, Any]) -> AgentCommand | None:
 
 
 # ---------------------------------------------------------------------------
-# Deterministic fast‑rule functions (Python only)
+# Deterministic controllers
 # ---------------------------------------------------------------------------
 
 def keeper_fast(view: dict[str, Any]) -> AgentCommand:
-    """Narrow the shooting angle from inside the six-yard box.
-
-    A keeper only gets the 1.6 m catch radius while inside the goal box, so we
-    stay 3 m off the goal line and stand on the line between the ball and the
-    middle of the goal.  Two-second velocity extrapolation (used previously)
-    sent the keeper wide of the goal and out of the box, so shots went in.
-    """
+    """Narrow the angle in the six-yard box and distribute quickly."""
     if view["you"]["ball"]:
-        mate = view["mates"][0] if view["mates"] else None
+        # Prefer a team-mate in space ahead; never hoof it to the striker by
+        # accident (validation used to clear the target and default to the
+        # most advanced player).
+        mates = view.get("mates", [])
+        direction = view["you"]["attack_dir"]
+        ahead = [m for m in mates if direction * (m["x"] - view["you"]["x"]) > 5]
+        mate = ahead[0] if ahead else (mates[0] if mates else None)
         return AgentCommand(
             type="GK_DISTRIBUTE",
             target_player_id=mate["id"] if mate else None,
             rationale="roll it out to a defender",
         )
 
-    me = view["you"]
-    ball = view["ball"]
+    me, ball = view["you"], view["ball"]
     direction = me["attack_dir"]
     own_goal_x = -direction * HALF_LENGTH
-
-    # Short look-ahead (shots are fast; long extrapolation overshoots badly).
     vx = ball.get("vx", 0.0) or 0.0
     vy = ball.get("vy", 0.0) or 0.0
     pred_x = ball["x"] + vx * 0.30
     pred_y = ball["y"] + vy * 0.30
     pred_depth = max(1.5, direction * (pred_x - own_goal_x))
+    guard_x = own_goal_x + direction * 2.5
+    guard_y = max(-8.0, min(8.0, pred_y * 2.5 / pred_depth))
 
-    # Stand on the ball -> goal-centre line, three metres off our goal line.
-    guard_depth = 3.0
-    guard_x = own_goal_x + direction * guard_depth
-    guard_y = max(-8.0, min(8.0, pred_y * guard_depth / pred_depth))
-
-    # A SPRINT target is recomputed by physics relative to its own position,
-    # so the keeper can run with the ball between 6-second decision ticks.
-    # Sprint only when the ball is in our half, to conserve stamina.
     ball_depth = direction * (ball["x"] - own_goal_x)
-    if 0.0 < ball_depth < 52.5:  # anywhere in our half
-        return AgentCommand(
-            type="SPRINT",
-            target=[ball["x"], ball["y"]],
-            rationale="sprint to track the ball and smother the shot",
-        )
-
-    # Ball elsewhere: hold the angle-narrowing guard position in the box.
-    return AgentCommand(
-        type="MOVE_TO",
-        target=[guard_x, guard_y],
-        rationale="narrow the shooting angle",
-    )
+    if 0.0 < ball_depth < 25.0:
+        return AgentCommand(type="SPRINT", target=[ball["x"], ball["y"]],
+                            rationale="guard the box and smother shots")
+    return AgentCommand(type="MOVE_TO", target=[guard_x, guard_y],
+                        rationale="narrow the shooting angle")
 
 
 def defender_fast(view: dict[str, Any]) -> AgentCommand:
-    """Pure‑Python defender: tackle when an opponent is close, otherwise mark."""
-    tackle = _tackle_if_close(view, tackling_distance=5.0)
-    if tackle:
-        return tackle
-    me = view["you"]
-    if view["opp"]:
-        closest = min(view["opp"], key=lambda o: _distance(me, o))
-        return AgentCommand(
-            type="MARK",
-            target=[closest["x"], closest["y"]],
-            rationale="mark the threat",
-        )
-    return AgentCommand(type="IDLE", rationale="no opponents nearby")
-
-
-def midfielder_fast(view: dict[str, Any]) -> AgentCommand:
-    """Midfielder: shoot, tackle, or hold the centre."""
+    """Win the ball back first; only mark when we are already in control."""
     shoot = _shoot_if_in_range(view)
     if shoot:
         return shoot
-    if not view["you"]["ball"]:
-        tackle = _tackle_if_close(view, tackling_distance=5.0)
-        if tackle:
-            return tackle
-    ball = view["ball"]
-    me = view["you"]
+    tackle = _tackle_if_close(view, tackling_distance=6.0)
+    if tackle:
+        return tackle
+    me, ball = view["you"], view["ball"]
+    if ball.get("owner") is None:
+        # Loose ball: sprint to it instead of tracking a distant opponent.
+        return AgentCommand(type="SPRINT", target=[ball["x"], ball["y"]],
+                            rationale="chase the loose ball")
+    if ball.get("owner") in {m["id"] for m in view.get("mates", [])}:
+        return AgentCommand(type="MARK", target=[ball["x"], ball["y"]],
+                            rationale="cover the ball")
+    # Opponent has it but we cannot reach: drop into a covering position.
     return AgentCommand(
         type="MOVE_TO",
-        target=[ball["x"] - me["attack_dir"] * 6, ball["y"] * 0.6],
-        rationale="hold the centre",
+        target=[ball["x"] - me["attack_dir"] * 4.0, ball["y"] * 0.6],
+        rationale="hold the defensive shape",
+    )
+
+
+def midfielder_fast(view: dict[str, Any]) -> AgentCommand:
+    """Shoot, tackle, press, or support the attack in space."""
+    shoot = _shoot_if_in_range(view)
+    if shoot:
+        return shoot
+    me, ball = view["you"], view["ball"]
+    tackle = _tackle_if_close(view, tackling_distance=6.0)
+    if tackle:
+        return tackle
+    if ball.get("owner") is None or ball.get("owner") in view.get("opp", []):
+        return AgentCommand(type="SPRINT", target=[ball["x"], ball["y"]],
+                            rationale="press the ball")
+    # Team-mate has it: offer a forward passing lane rather than holding.
+    return AgentCommand(
+        type="MOVE_TO",
+        target=[ball["x"] + me["attack_dir"] * 12, ball["y"] * 0.5],
+        rationale="support the attack",
     )
 
 
 def striker_fast(view: dict[str, Any]) -> AgentCommand:
-    """Striker: shoot when possible, dribble otherwise; press out of possession."""
+    """Shoot, tackle, then press — never idle while the ball is loose."""
     shoot = _shoot_if_in_range(view)
     if shoot:
         return shoot
-    if view["you"]["ball"]:
+    me, ball = view["you"], view["ball"]
+    if me["ball"]:
         return AgentCommand(
             type="DRIBBLE",
-            target=[view["you"]["x"] + view["you"]["attack_dir"] * 12, view["you"]["y"]],
-            rationale="dribble forward",
+            target=[me["x"] + me["attack_dir"] * 12, me["y"]],
+            rationale="drive at the back line",
         )
-    ball = view["ball"]
-    return AgentCommand(
-        type="PRESS_BALL",
-        target=[ball["x"], ball["y"]],
-        rationale="lead the press",
-    )
+    tackle = _tackle_if_close(view, tackling_distance=6.0)
+    if tackle:
+        return tackle
+    return AgentCommand(type="SPRINT", target=[ball["x"], ball["y"]],
+                        rationale="press the ball with pace")
 
 
 # ---------------------------------------------------------------------------
-# Team assembly (pure Python – no OllamaModel)
+# Team assembly
 # ---------------------------------------------------------------------------
 
 team = Team(
     name="Best Python XI",
-    color="#ff5722",       # vivid orange to stand out
+    color="#ff5722",
     short="BPX",
     side="home",
-    tactics="pure Python controllers; all outfield players shoot in range; keeper narrows the angle and saves",
+    tactics="high press; tackle the carrier; quick distribution; shoot from range",
     players=[
         PlayerConfig(role="GK", model=CallableModel(keeper_fast)),
         PlayerConfig(role="DEF", model=CallableModel(defender_fast)),
