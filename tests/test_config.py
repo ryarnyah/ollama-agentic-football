@@ -99,6 +99,13 @@ class MemoryAndAgentTests(unittest.TestCase):
         agent.structured_output(AgentCommand, {"ball": {"x": 0, "y": 0}})
         self.assertEqual(agent.last_prompt, "CUSTOM PROMPT FROM CODE")
 
+    def test_tick_is_recorded_for_debug_logs(self):
+        agent = Agent(model=CallableModel(lambda view: {"type": "IDLE",
+                                                        "rationale": "hold"}),
+                      player_id="H0")
+        self.assertIsNone(agent._last_tick)
+        self.assertEqual(agent.set_tick(7)._last_tick, 7)
+
     def test_callable_system_prompt(self):
         agent = Agent(model=CallableModel(lambda view: {"type": "IDLE",
                                                         "rationale": "hold"}),

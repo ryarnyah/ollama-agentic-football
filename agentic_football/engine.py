@@ -270,6 +270,7 @@ class Match:
         began = time.perf_counter()
         player_config = self.player_configs[pid]
         agent = self.agents[pid]
+        agent.set_tick(snapshot.tick)
         if player_config.fast_rules:
             proposal = propose(snapshot.view_for(pid))
             threshold = (player_config.fast_threshold

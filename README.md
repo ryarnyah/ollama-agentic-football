@@ -312,7 +312,7 @@ tests/            unittest suite (no Ollama required)
 python -m unittest discover -s tests -v
 ```
 
-49 tests cover command parsing/validation, physics (goals, possession,
+50 tests cover command parsing/validation, physics (goals, possession,
 movement, tackles, bounces, restarts), engine lifecycle/timeouts/coach channel/logging,
 configuration layers, dynamic prompts, formations and the public API. They use
 `CallableModel`, so no Ollama daemon is needed.
@@ -333,5 +333,5 @@ configuration layers, dynamic prompts, formations and the public API. They use
   into `SHOOT` within 45 m and the fast rule shoots within 35 m / inside the
   box; the dynamic prompt also says "SHOOT NOW" in range. Raise `--budget` and
   `--tick`, use `fast_rules=True` for routine roles, or a faster model.
-- **`debug_mode=True`** writes `debug_logs/<player>.log` with each prompt and
-  parsed response — useful for seeing why an agent chose a command.
+- **`debug_mode=True`** writes `debug_logs/<player>.log` with the decision tick,
+  prompt and parsed response — useful for seeing why an agent chose a command.

@@ -204,6 +204,7 @@ class Agent:
         self.prompt_context = prompt_context or PromptContext()
         self.tactics = ""
         self.last_prompt = ""
+        self._last_tick: int | None = None
 
     def bind(self, player_id: str, role: str, name: str = "") -> "Agent":
         self.player_id = player_id
@@ -229,6 +230,11 @@ class Agent:
     def set_prompt_fn(self, fn: Callable[[dict[str, Any]], str] | None) -> "Agent":
         """Install an extra dynamic context builder (per-agent tuning)."""
         self.prompt_fn = fn
+        return self
+
+    def set_tick(self, tick: int) -> "Agent":
+        """Record the decision tick (used by debug logs and replay files)."""
+        self._last_tick = tick
         return self
 
     def set_system_prompt(self, prompt: str | Callable[[dict[str, Any]], str]

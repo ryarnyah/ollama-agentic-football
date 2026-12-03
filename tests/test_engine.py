@@ -31,6 +31,8 @@ class EngineTests(unittest.TestCase):
             match.wait(timeout=15)
             self.assertEqual(match.status, "finished")
             self.assertEqual(match.tick, 6)
+            self.assertTrue(all(a._last_tick == match.tick
+                                for a in match.agents.values()))
             decided = sum(s["decisions"] + s["timeouts"]
                           for s in match.stats.values())
             self.assertEqual(decided, 60)
