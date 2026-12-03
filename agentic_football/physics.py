@@ -31,6 +31,11 @@ from .team import formation_slots
 KICK_TYPES = {CommandType.PASS, CommandType.SHOOT, CommandType.CLEAR,
               CommandType.GK_DISTRIBUTE}
 
+BALL_RADIUS = 0.11
+WALL_RESTITUTION = 0.8
+X_LIMIT = HALF_LENGTH - BALL_RADIUS
+Y_LIMIT = HALF_WIDTH - BALL_RADIUS
+
 
 @dataclass
 class Ball:
@@ -376,29 +381,35 @@ class World:
         self._check_lines(events)
 
     def _check_lines(self, events: list[dict[str, Any]]) -> bool:
-        """Handle goal lines and touchlines. Returns True if play restarted."""
+        """Keep the ball on the pitch: goals reset, every other line bounces.
+
+        Returns True only when a goal restarted play. Both axes are handled in
+        one pass so a corner shot can never leave the field for a frame.
+        """
         ball = self.ball
-        # Touchlines: bounce ball instead of going out
-        if abs(ball.pos[1]) > HALF_WIDTH:
-            # Clamp position to boundary and reverse velocity
-            ball.pos[1] = math.copysign(HALF_WIDTH, ball.pos[1])
-            ball.vel[1] = -ball.vel[1] * 0.8  # bounce with some energy loss
-            return False  # no restart, ball is back in play
-        # Goal lines: original behavior (goal kick / throw-in)
-        if abs(ball.pos[0]) > HALF_LENGTH:
+        restarted = False
+
+        if abs(ball.pos[0]) > HALF_LENGTH and \
+                abs(ball.pos[1]) <= GOAL_HALF_WIDTH:
             scoring_team = HOME if ball.pos[0] > 0 else AWAY
-            if abs(ball.pos[1]) <= GOAL_HALF_WIDTH:
-                events.append({"type": "GOAL", "team": scoring_team,
-                               "scorer": ball.last_touch})
-                self._reset_kickoff(conceding=(
-                    AWAY if scoring_team == HOME else HOME))
-            else:
-                defending = AWAY if ball.pos[0] > 0 else HOME
-                events.append({"type": "RESTART", "kind": "GOAL_KICK",
-                               "team": defending})
-                self._restart("GOAL_KICK", defending, ball.pos[1])
+            events.append({"type": "GOAL", "team": scoring_team,
+                           "scorer": ball.last_touch})
+            self._reset_kickoff(conceding=(
+                AWAY if scoring_team == HOME else HOME))
             return True
-        return False
+
+        # Touchlines and the goal line outside the posts: always bounce.
+        if abs(ball.pos[0]) > HALF_LENGTH:
+            ball.pos[0] = math.copysign(HALF_LENGTH, ball.pos[0])
+            ball.vel[0] = -ball.vel[0] * WALL_RESTITUTION
+        if abs(ball.pos[1]) > HALF_WIDTH:
+            ball.pos[1] = math.copysign(HALF_WIDTH, ball.pos[1])
+            ball.vel[1] = -ball.vel[1] * WALL_RESTITUTION
+
+        # Final invariant: even a driver-ball at high speed stays on the pitch.
+        ball.pos[0] = _clamp(ball.pos[0], -X_LIMIT, X_LIMIT)
+        ball.pos[1] = _clamp(ball.pos[1], -Y_LIMIT, Y_LIMIT)
+        return restarted
 
     def _claim_ball(self, events: list[dict[str, Any]]) -> None:
         ball = self.ball
@@ -449,7 +460,10 @@ class World:
         owner = self.players[self.ball.owner]
         x = math.cos(owner.facing) * 0.62
         y = math.sin(owner.facing) * 0.62
-        self.ball.pos = [owner.pos[0] + x, owner.pos[1] + y]
+        self.ball.pos = [
+            _clamp(owner.pos[0] + x, -X_LIMIT, X_LIMIT),
+            _clamp(owner.pos[1] + y, -Y_LIMIT, Y_LIMIT),
+        ]
         self.ball.vel = list(owner.vel)
 
     def _reset_kickoff(self, conceding: str) -> None:

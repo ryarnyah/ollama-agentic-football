@@ -261,8 +261,10 @@ Replays use the same UI with frames read from the NDJSON log.
 - ball rolling deceleration, kicks with distance-scaled power, aim jitter,
   possession capture (tighter for fast balls, wider for keepers), shield time
   after a kick so the kicker cannot immediately recapture;
-- player-player separation, possession changes/tackles, goals, goal kicks and
-  touchline bounces, kickoff restarts after goals;
+- player-player separation, possession changes/tackles, goals, kickoff restarts
+  after goals, and elastic bounces off every boundary — touchlines and the goal
+  line outside the posts. The ball is clamped inside the pitch on every frame;
+  only a shot into the goal mouth interrupts play;
 - seeded RNG for reproducible matches.
 
 The pitch is 105 × 68 m; home attacks +x, away attacks -x. There is no offside
@@ -310,8 +312,8 @@ tests/            unittest suite (no Ollama required)
 python -m unittest discover -s tests -v
 ```
 
-47 tests cover command parsing/validation, physics (goals, possession,
-movement, tackles, restarts), engine lifecycle/timeouts/coach channel/logging,
+49 tests cover command parsing/validation, physics (goals, possession,
+movement, tackles, bounces, restarts), engine lifecycle/timeouts/coach channel/logging,
 configuration layers, dynamic prompts, formations and the public API. They use
 `CallableModel`, so no Ollama daemon is needed.
 
