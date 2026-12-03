@@ -16,11 +16,11 @@ team = Team(
     model=outfield,
     players=[
         PlayerConfig(role="GK", name="Guardian", model=keeper, fast_rules=True,
-                     system_prompt="Command your box, come off your line for loose balls, "
+                     system_prompt="Command your box, sprint off your line for loose balls, "
                                    "then start the counter with a flat pass."),
         PlayerConfig(role="DEF", name="Fence", fast_rules=True,
                      system_prompt="Keep two defenders between the striker and goal. "
-                                   "Tackle only when the ball carrier steps into you."),
+                                   "Sprint back and tackle only when the ball carrier steps into you."),
         PlayerConfig(role="DEF", name="Anchor", fast_rules=True,
                      system_prompt="Drop into the back line when possession is lost. "
                                    "Clear long and high under pressure."),

@@ -69,7 +69,7 @@ class World:
 
     def __init__(self, teams: list[Any], *, seed: int = 7,
                  tackle_speed_threshold: float = 6.0,
-                 tackle_distance_threshold: float = 4.0) -> None:
+                 tackle_distance_threshold: float = 5.0) -> None:
         self.formations = {team.side: getattr(team, "formation", "2-1-1")
                            for team in teams}
         self.players: dict[str, Player] = {}
@@ -205,10 +205,38 @@ class World:
         return result
 
     def _intent_target(self, player: Player, command: AgentCommand) -> tuple[float, float]:
+        """Movement target for a command.
+
+        Keepers project that target onto their guard line: they shuffle
+        laterally with the ball instead of wasting their slow speed chasing a
+        lead point out of the box (which the box clamp blocks anyway).
+        """
+        target = self._raw_intent_target(player, command)
+        if player.role == "GK" and command.type not in KICK_TYPES:
+            direction = ATTACK_DIR[player.team]
+            own_goal = -direction * HALF_LENGTH
+            guard_x = own_goal + direction * 2.5
+            # Predict where an incoming ball crosses the guard line and
+            # shuffle there early.  PRESS_BALL's generic 0.18 s lead only
+            # anticipates ~0.5 m laterally, too late for a corner-bound shot.
+            vx, vy = self.ball.vel
+            bx, by = self.ball.pos
+            if vx * direction < -1e-3:          # moving toward our goal
+                # Aim at where the ball will cross the goal line, not just
+                # the guard line: committing early beats a late shuffle.
+                eta = (own_goal - bx) / vx
+                if 0.0 <= eta <= 4.0:
+                    # Never chase a prediction outside the goal mouth.
+                    target = (guard_x, _clamp(by + vy * eta, -GOAL_HALF_WIDTH,
+                                              GOAL_HALF_WIDTH))
+            target = (guard_x, _clamp(target[1], -9.0, 9.0))
+        return target
+
+    def _raw_intent_target(self, player: Player, command: AgentCommand) -> tuple[float, float]:
         ball = self.ball
         direction = ATTACK_DIR[player.team]
         target = command.target
-        if command.type is CommandType.MOVE_TO:
+        if command.type in {CommandType.MOVE_TO, CommandType.SPRINT}:
             return target or (ball.pos[0], ball.pos[1])
         if command.type is CommandType.DRIBBLE:
             if target is None:
@@ -246,14 +274,30 @@ class World:
         dx = player.target[0] - player.pos[0]
         dy = player.target[1] - player.pos[1]
         ux, uy = _unit(dx, dy)
-        base = 6.4 if player.role == "GK" else 7.6
+        # One speed for every player.  Sprinting is an explicit choice that
+        # costs stamina, not a hidden role bonus.
+        base = 7.6
         max_speed = base * (0.62 + 0.38 * player.stamina)
-        if intent == "TACKLE":
+        sprinting = intent == "SPRINT" and player.stamina > 0.25
+        if sprinting:
+            max_speed *= 1.55
+        elif intent == "TACKLE":
             max_speed *= 1.12
-        if math.dist(player.pos, player.target) < 0.35:
+        distance_to_target = math.hypot(dx, dy)
+        if distance_to_target < 0.35:
             ux = uy = 0.0
-        desired = (ux * max_speed, uy * max_speed)
         accel = 9.0 * (0.65 + 0.35 * player.stamina)
+        if sprinting:
+            accel *= 1.5
+        # Brake into the target using the distance needed to stop from the
+        # current speed; a naive 1.2 m cut-off lets a sprinting keeper sail
+        # past a corner-bound shot.
+        speed_now = math.hypot(*player.vel)
+        stopping_distance = speed_now ** 2 / (2.0 * accel)
+        if distance_to_target <= stopping_distance + 0.3:
+            max_speed = min(max_speed, speed_now * max(0.0, distance_to_target - 0.15) /
+                            max(stopping_distance, 0.05))
+        desired = (ux * max_speed, uy * max_speed)
         for axis in (0, 1):
             delta = _clamp(desired[axis] - player.vel[axis],
                            -accel * dt, accel * dt)
@@ -263,21 +307,25 @@ class World:
 
         direction = ATTACK_DIR[player.team]
         if player.role == "GK":
+            # Keep the keeper inside the six-yard box: only there does it get
+            # the 1.6 m catch radius.  Roaming the whole penalty area meant a
+            # fast shot (>15 m/s) could only be caught within 0.65 m.
             own_goal = -direction * HALF_LENGTH
             player.pos[0] = _clamp(
                 player.pos[0],
-                min(own_goal + direction * 1.0, own_goal + direction * PENALTY_BOX_LENGTH),
-                max(own_goal + direction * 1.0, own_goal + direction * PENALTY_BOX_LENGTH),
+                min(own_goal + direction * 1.0, own_goal + direction * GOAL_BOX_LENGTH),
+                max(own_goal + direction * 1.0, own_goal + direction * GOAL_BOX_LENGTH),
             )
-            player.pos[1] = _clamp(player.pos[1], -10.0, 10.0)
+            player.pos[1] = _clamp(player.pos[1], -9.0, 9.0)
         player.pos[0] = _clamp(player.pos[0], -HALF_LENGTH + 0.3, HALF_LENGTH - 0.3)
         player.pos[1] = _clamp(player.pos[1], -HALF_WIDTH + 0.3, HALF_WIDTH - 0.3)
 
         speed = math.hypot(*player.vel)
         if speed > 0.35:
             player.facing = math.atan2(player.vel[1], player.vel[0])
+            drain = 0.011 * (2.6 if sprinting else 1.0)
             player.stamina = _clamp(
-                player.stamina - 0.011 * dt * (speed / base) ** 2, 0.15, 1.0
+                player.stamina - drain * dt * (speed / base) ** 2, 0.15, 1.0
             )
         else:
             player.stamina = _clamp(player.stamina + 0.006 * dt, 0.15, 1.0)
@@ -413,7 +461,19 @@ class World:
 
     def _claim_ball(self, events: list[dict[str, Any]]) -> None:
         ball = self.ball
-        if ball.owner is not None or self.t < ball.shield_until:
+        if ball.owner is not None:
+            return
+        # A keeper in their own six-yard box may smother a shot immediately.
+        # The short post-kick shield only stops an outfield player from
+        # regaining the ball at the kicker's feet; without this exception a
+        # 30 m/s shot travels ~10 m before it can be claimed, so a keeper
+        # standing right in front of the ball could never make a save.
+        keeper_save = any(
+            p.role == "GK" and self._in_own_box(p)
+            and math.dist(p.pos, ball.pos) <= 1.6
+            for p in self.players.values()
+        )
+        if self.t < ball.shield_until and not keeper_save:
             return
         speed = math.hypot(ball.vel[0], ball.vel[1])
         candidates: list[tuple[float, Player]] = []

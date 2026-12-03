@@ -19,8 +19,8 @@ def striker(view: dict[str, Any]) -> AgentCommand:
         return AgentCommand(type="DRIBBLE",
                             target=[me["x"] + me["attack_dir"] * 12, me["y"]],
                             rationale="drive at the back line")
-    return AgentCommand(type="PRESS_BALL", target=[ball["x"], ball["y"]],
-                        rationale="lead the press")
+    return AgentCommand(type="SPRINT", target=[ball["x"], ball["y"]],
+                        rationale="sprint to lead the press")
 
 
 def midfielder(view: dict[str, Any]) -> AgentCommand:
@@ -51,10 +51,11 @@ def keeper(view: dict[str, Any]) -> AgentCommand:
         return AgentCommand(type="GK_DISTRIBUTE",
                             target_player_id=mate["id"] if mate else None,
                             rationale="roll it out")
-    return AgentCommand(type="MOVE_TO",
-                        target=[-view["you"]["attack_dir"] * 49,
-                                view["ball"]["y"] * 0.4],
-                        rationale="guard the line")
+    # Sprint along the goal line with the ball so a shot can be smothered.
+    return AgentCommand(type="SPRINT",
+                        target=[-view["you"]["attack_dir"] * 50,
+                                view["ball"]["y"] * 0.8],
+                        rationale="shuffle with the ball")
 
 
 team = Team(

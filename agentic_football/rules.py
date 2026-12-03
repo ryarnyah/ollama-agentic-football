@@ -89,19 +89,23 @@ def propose(view: dict[str, Any]) -> DecisionProposal:
 
     if not me["ball"]:
         if ball["owner"] is None or ball["owner"] in {m["id"] for m in mates}:
+            if distance < 6.0:
+                cmd = AgentCommand(type=CommandType.TACKLE,
+                                   target=list(ball_pos), rationale="win the ball back")
+                return _proposal(cmd, 0.86, "opponent within tackling range")
             if distance > 18.0:
                 cmd = AgentCommand(
                     type=CommandType.MOVE_TO,
                     target=[max(-HALF_WIDTH, min(HALF_WIDTH,
                                                  ball_pos[0] - direction * 8)),
-                            max(-25.0, min(25.0, ball_pos[1] * 0.6))],
+                             max(-25.0, min(25.0, ball_pos[1] * 0.6))],
                     rationale="hold shape and cover space",
                 )
                 return _proposal(cmd, 0.8, "team in possession, hold shape")
             cmd = AgentCommand(type=CommandType.PRESS_BALL,
                                target=list(ball_pos), rationale="close the ball down")
             return _proposal(cmd, 0.92, "loose ball, press")
-        if distance < 2.5:
+        if distance < 6.0:
             cmd = AgentCommand(type=CommandType.TACKLE,
                                target=list(ball_pos), rationale="win the ball back")
             return _proposal(cmd, 0.86, "opponent within tackling range")

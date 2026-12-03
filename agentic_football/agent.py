@@ -96,7 +96,7 @@ def contextual_prompt(view: dict[str, Any], role: str,
         if (view.get("stats", {}).get("shots", 0) or 0) == 0:
             lines.append("We have not shot yet: look for the first attempt.")
     elif ball["owner"] is None:
-        lines.append("Loose ball: PRESS_BALL or INTERCEPT.")
+        lines.append("Loose ball: SPRINT to it, or PRESS_BALL / INTERCEPT.")
     elif ball["owner"] in {m["id"] for m in mates}:
         lines.append("Our ball: support, offer a passing lane, hold shape.")
     else:

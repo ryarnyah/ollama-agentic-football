@@ -25,8 +25,8 @@ from .state import (
 )
 
 COMMAND_TYPES = [
-    "MOVE_TO", "PASS", "SHOOT", "DRIBBLE", "PRESS_BALL", "MARK",
-    "INTERCEPT", "TACKLE", "CLEAR", "IDLE", "GK_DISTRIBUTE",
+    "MOVE_TO", "SPRINT", "PASS", "SHOOT", "DRIBBLE", "PRESS_BALL",
+    "MARK", "INTERCEPT", "TACKLE", "CLEAR", "IDLE", "GK_DISTRIBUTE",
 ]
 ROLE_CHOICES = ["GK", "DEF", "MID", "STR"]
 
@@ -54,6 +54,7 @@ _ALIASES = {
 
 class CommandType(str, Enum):
     MOVE_TO = "MOVE_TO"
+    SPRINT = "SPRINT"
     PASS = "PASS"
     SHOOT = "SHOOT"
     DRIBBLE = "DRIBBLE"
@@ -277,8 +278,9 @@ def validate_command(command: AgentCommand, state: GameState,
             math.dist(me.pos, p.pos) < 6.0 for p in near
         )
         if not (ball_carrier_near or ball_loose_tackle):
-            return repair(CommandType.PRESS_BALL, "no opponent to tackle nearby",
-                          target=(ball.pos[0], ball.pos[1]))
+            # Keep as TACKLE with reason, instead of converting to PRESS_BALL
+            cmd.target = (ball.pos[0], ball.pos[1])
+            return Validation(cmd, "no opponent nearby - TACKLE command preserved")
 
     if cmd.type is CommandType.DRIBBLE:
         cmd.target = _clamp_point(cmd.target, (
@@ -286,7 +288,7 @@ def validate_command(command: AgentCommand, state: GameState,
         ))
         return Validation(cmd, reason)
 
-    if cmd.type in {CommandType.MOVE_TO, CommandType.MARK,
+    if cmd.type in {CommandType.MOVE_TO, CommandType.SPRINT, CommandType.MARK,
                     CommandType.INTERCEPT, CommandType.PRESS_BALL}:
         fallback = (ball.pos[0], ball.pos[1])
         if cmd.type is CommandType.MARK and cmd.target is None:
