@@ -240,7 +240,9 @@ The dashboard's **Tuning** panel posts the same changes to `/api/config`,
 `agentic-football play --ui` serves a dependency-free canvas dashboard at
 `http://127.0.0.1:8000`:
 
-- top-down striped pitch with boxes, centre circle and goals;
+- perspective 2.5D Mega Drive-style pitch: trapezoid mowing stripes, pixel
+  crowd, floodlights, advertising boards, depth-scaled billboard players with
+  ground shadows and an elevated ball with shadow/trail, plus CRT scanlines;
 - players coloured by team with numbers, roles, stamina rings and velocity
   arrows; ball trail and possession highlight; floating command tags;
 - live score, clock, tick counter, status, possession bars and team stats;
