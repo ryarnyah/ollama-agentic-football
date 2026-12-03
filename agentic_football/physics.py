@@ -281,7 +281,7 @@ class World:
         max_speed = base * (0.62 + 0.38 * player.stamina)
         sprinting = intent == "SPRINT" and player.stamina > 0.25
         if sprinting:
-            max_speed *= 1.55
+            max_speed *= 1.25
         elif intent == "TACKLE":
             max_speed *= 1.12
         distance_to_target = math.hypot(dx, dy)
