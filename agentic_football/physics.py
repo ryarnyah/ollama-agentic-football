@@ -32,8 +32,8 @@ KICK_TYPES = {CommandType.PASS, CommandType.SHOOT, CommandType.CLEAR,
               CommandType.GK_DISTRIBUTE}
 
 BALL_RADIUS = 0.11
-WALL_RESTITUTION = 0.7   # normal component after a bounce
-WALL_FRICTION = 0.85     # tangential component loses speed to the surface
+WALL_RESTITUTION = 0.5   # normal component after a bounce
+WALL_FRICTION = 0.65     # tangential component loses speed to the surface
 X_LIMIT = HALF_LENGTH - BALL_RADIUS
 Y_LIMIT = HALF_WIDTH - BALL_RADIUS
 
