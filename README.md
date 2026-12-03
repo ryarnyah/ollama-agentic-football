@@ -249,6 +249,8 @@ The dashboard's **Tuning** panel posts the same changes to `/api/config`,
 - scrolling match feed (goals, shots, validation repairs, timeouts, coach
   messages) and a full-screen goal banner;
 - coach text channel per team, start/pause/reset controls and speed slider;
+  all four right-hand panels (feed, stats, coach, tuning) are compacted to fit
+  a laptop viewport, with short-height refinements;
 - snapshots streamed over `/ws` at ~20 Hz; `/api/state`, `/api/control`,
   `/api/coach` for programmatic control.
 
