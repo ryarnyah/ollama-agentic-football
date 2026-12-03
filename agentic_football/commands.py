@@ -235,6 +235,17 @@ def validate_command(command: AgentCommand, state: GameState,
                       target=(direction * HALF_LENGTH, me.pos[1] * 0.5),
                       target_player_id=None)
 
+    if cmd.type is CommandType.GK_DISTRIBUTE:
+        target_id = cmd.target_player_id
+        valid = (target_id in state.players
+                 and state.players[target_id].team == team
+                 and target_id != player_id)
+        if not valid:
+            target_id = _best_teammate(state, player_id)
+            reason = "invalid distribution target; picked a teammate"
+        cmd.target_player_id = target_id
+        return Validation(cmd, reason)
+
     if cmd.type is CommandType.PASS:
         target_id = cmd.target_player_id
         valid = target_id in state.players and state.players[target_id].team == team and target_id != player_id

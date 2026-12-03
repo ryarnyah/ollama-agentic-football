@@ -487,8 +487,12 @@ class World:
         # regaining the ball at the kicker's feet; without this exception a
         # 30 m/s shot travels ~10 m before it can be claimed, so a keeper
         # standing right in front of the ball could never make a save.
-        keeper_save = any(
-            p.role == "GK" and self._in_own_box(p)
+        # Only an opponent's kick counts as a save: a keeper must not be able
+        # to instantly re-claim its own GK_DISTRIBUTE pass during the shield.
+        kicker = self.players.get(ball.last_touch)
+        keeper_save = kicker is not None and any(
+            p.role == "GK" and p.team != kicker.team
+            and self._in_own_box(p)
             and math.dist(p.pos, ball.pos) <= 1.6
             for p in self.players.values()
         )
