@@ -324,7 +324,7 @@ class World:
         speed = math.hypot(*player.vel)
         if speed > 0.35:
             player.facing = math.atan2(player.vel[1], player.vel[0])
-            drain = 0.011 * (2.6 if sprinting else 1.0)
+            drain = 0.011 * (5.0 if sprinting else 1.0)
             player.stamina = _clamp(
                 player.stamina - drain * dt * (speed / base) ** 2, 0.15, 1.0
             )
