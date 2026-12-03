@@ -496,17 +496,25 @@ class World:
                     None,
                 )
                 if tackler is not None:
-                    self.last_tackle_t = self.t
-                    tackler.stamina = _clamp(tackler.stamina - 0.08, 0.15, 1.0)
-                    self.stats[tackler.team]["tackles"] += 1
-                    events.append({"type": "TACKLE", "team": tackler.team,
-                                   "player": tackler.id})
-                    ball.owner = tackler.id
-                    ball.last_touch = tackler.id
-                    ball.vel = [0.0, 0.0]
-                    # Brief protection so the new carrier cannot be tackled
-                    # straight back on the following frame.
-                    ball.shield_until = self.t + 0.6
+                    # Tackle success is not guaranteed: chance depends on stamina.
+                    # Full stamina ~85% success, zero stamina ~50% success.
+                    success_chance = 0.5 + 0.35 * tackler.stamina
+                    if random.random() < success_chance:
+                        self.last_tackle_t = self.t
+                        tackler.stamina = _clamp(tackler.stamina - 0.08, 0.15, 1.0)
+                        self.stats[tackler.team]["tackles"] += 1
+                        events.append({"type": "TACKLE", "team": tackler.team,
+                                       "player": tackler.id})
+                        ball.owner = tackler.id
+                        ball.last_touch = tackler.id
+                        ball.vel = [0.0, 0.0]
+                        # Brief protection so the new carrier cannot be tackled
+                        # straight back on the following frame.
+                        ball.shield_until = self.t + 0.6
+                    else:
+                        # Tackle missed: player still expends some stamina for the
+                        # effort, but possession stays with the carrier.
+                        tackler.stamina = _clamp(tackler.stamina - 0.03, 0.15, 1.0)
             return
         # A keeper in their own six-yard box may smother a shot immediately.
         # The short post-kick shield only stops an outfield player from
