@@ -128,7 +128,8 @@ class World:
         # 4. Execute kicks (after movement, before ball integration).
         for pid, player in self.players.items():
             command = commands.get(pid)
-            if command and command.type in KICK_TYPES and player.has_ball:
+            if (command and command.type in KICK_TYPES and player.has_ball
+                    and player.stamina > 0.0):
                 self._kick(player, command, events)
 
         # 5. Integrate ball, handle walls/goals/restarts.
@@ -280,10 +281,11 @@ class World:
         # One speed for every player.  Sprinting is an explicit choice that
         # costs stamina, not a hidden role bonus.
         base = 7.6
-        # Speed scales with stamina: a tired player is genuinely slower, not
-        # just a fixed 62% of top speed.  Sprinting needs real gas in the tank
-        # and its boost shrinks as stamina fades.
-        max_speed = base * (0.30 + 0.70 * player.stamina)
+        # Speed scales with stamina: a tired player is genuinely slower, and
+        # at zero stamina they cannot move at all.  Sprinting needs real gas
+        # in the tank and its boost shrinks as stamina fades.
+        exhausted = player.stamina <= 0.0
+        max_speed = 0.0 if exhausted else base * (0.30 + 0.70 * player.stamina)
         sprinting = intent == "SPRINT" and player.stamina > 0.5
         tackling = intent == "TACKLE"
         if sprinting:
@@ -330,12 +332,20 @@ class World:
         speed = math.hypot(*player.vel)
         if speed > 0.35:
             player.facing = math.atan2(player.vel[1], player.vel[0])
+
+        # Recovery happens when idle, moving slowly, or blocked (target behind
+        # the player / jammed by another body): any situation where the player
+        # is not really covering ground.  Hard running still drains stamina.
+        intended_speed = math.hypot(*desired)
+        blocked = distance_to_target > 0.35 and intended_speed < 0.5
+        recovering = speed <= 2.0 or blocked
+        if recovering:
+            player.stamina = _clamp(player.stamina + 0.012 * dt, 0.0, 1.0)
+        else:
             drain = 0.011 * (5.0 if sprinting else (2.5 if tackling else 1.0))
             player.stamina = _clamp(
-                player.stamina - drain * dt * (speed / base) ** 2, 0.15, 1.0
+                player.stamina - drain * dt * (speed / base) ** 2, 0.0, 1.0
             )
-        else:
-            player.stamina = _clamp(player.stamina + 0.006 * dt, 0.15, 1.0)
 
     def _separate_players(self) -> None:
         ids = list(self.players)
