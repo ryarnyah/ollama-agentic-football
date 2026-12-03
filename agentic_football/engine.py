@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import queue
+import random
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -259,7 +260,11 @@ class Match:
             score=self.score, coach=self.coach,
             tactics=self.tactics, stats=stats,
         )
-        for pid in self.agents:
+        # Submit all agents in randomized order to spread LLM load across
+        # both teams rather than batching home then away (or always home first).
+        all_pids = list(self.home.agents.keys()) + list(self.away.agents.keys())
+        random.shuffle(all_pids)
+        for pid in all_pids:
             future = self._executor.submit(self._think, pid, snapshot)
             self._pending[pid] = (future, time.perf_counter())
         self.record_event("TICK", text=f"Decision point #{self.tick}",
@@ -280,11 +285,6 @@ class Match:
                 validation = validate_command(proposal.command, snapshot, pid)
                 return (validation.command, validation, 0.0, "fast", "",
                         proposal.confidence)
-        if self.world.players[pid].team == AWAY and self.config.stagger_away > 0:
-            # Local Ollama serves requests serially; offset the away team so
-            # both models can finish inside one decision budget.
-            time.sleep(min(self.config.stagger_away,
-                           max(0.0, self.config.decision_budget * 0.6)))
         error = ""
         try:
             command = agent.structured_output(AgentCommand, snapshot)
