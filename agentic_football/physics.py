@@ -83,7 +83,7 @@ class World:
         self.tackle_distance_threshold = tackle_distance_threshold
         self.last_tackle_t = -10.0   # cooldown so possession cannot flip each frame
         self.stats = {
-            team.side: {"shots": 0, "passes": 0, "tackles": 0, "possession": 0.0}
+            team.side: {"shots": 0, "passes": 0, "tackles": 0, "possession": 0.0, "staminaAvg": 0.0}
             for team in teams
         }
         self.names = {team.side: team.name for team in teams}
@@ -146,6 +146,14 @@ class World:
         # 8. Accumulate possession time for stats.
         if self.ball.owner:
             self.stats[self.players[self.ball.owner].team]["possession"] += dt
+        # Accumulate stamina for average calculation.
+        for team_side in (HOME, AWAY):
+            team_players = [p for p in self.players.values() if p.team == team_side]
+            if team_players:
+                avg = sum(p.stamina for p in team_players) / len(team_players)
+                self.stats[team_side]["staminaAvg"] = round(
+                    (self.stats[team_side].get("staminaAvg", 0) * (self.t - dt) + avg * dt) / self.t, 3
+                ) if self.t > 0 else avg
         return events
 
     def to_state(self, *, t: float, duration: float, tick: int,
@@ -511,6 +519,11 @@ class World:
                         # Brief protection so the new carrier cannot be tackled
                         # straight back on the following frame.
                         ball.shield_until = self.t + 0.6
+                        # Slow down the player who just lost the ball:
+                        # a tackle disrupts their momentum.
+                        if carrier is not None and carrier.team != tackler.team:
+                            # Reduce their speed by 60% for a brief moment
+                            carrier.vel = [v * 0.4 for v in carrier.vel]
                     else:
                         # Tackle missed: player still expends some stamina for the
                         # effort, but possession stays with the carrier.

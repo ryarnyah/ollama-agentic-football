@@ -578,6 +578,7 @@ class Match:
             if possessed > 0:
                 stats[side]["possession"] = round(
                     world.stats[side]["possession"] / possessed, 3)
+            stats[side]["staminaAvg"] = world.stats[side].get("staminaAvg", 0.0)
 
         return {
             "type": "snapshot",
