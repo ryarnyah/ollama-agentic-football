@@ -282,9 +282,10 @@ class World:
         base = 7.6
         max_speed = base * (0.62 + 0.38 * player.stamina)
         sprinting = intent == "SPRINT" and player.stamina > 0.25
+        tackling = intent == "TACKLE"
         if sprinting:
             max_speed *= 1.25
-        elif intent == "TACKLE":
+        elif tackling:
             max_speed *= 1.12
         distance_to_target = math.hypot(dx, dy)
         if distance_to_target < 0.35:
@@ -326,7 +327,7 @@ class World:
         speed = math.hypot(*player.vel)
         if speed > 0.35:
             player.facing = math.atan2(player.vel[1], player.vel[0])
-            drain = 0.011 * (5.0 if sprinting else 1.0)
+            drain = 0.011 * (5.0 if sprinting else (2.5 if tackling else 1.0))
             player.stamina = _clamp(
                 player.stamina - drain * dt * (speed / base) ** 2, 0.15, 1.0
             )
@@ -483,6 +484,7 @@ class World:
                 )
                 if tackler is not None:
                     self.last_tackle_t = self.t
+                    tackler.stamina = _clamp(tackler.stamina - 0.08, 0.15, 1.0)
                     self.stats[tackler.team]["tackles"] += 1
                     events.append({"type": "TACKLE", "team": tackler.team,
                                    "player": tackler.id})
