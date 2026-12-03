@@ -61,6 +61,20 @@ def math_dist(ax: float, ay: float, bx: float, by: float) -> float:
     return ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
 
 
+def _run_to(view: dict[str, Any], target: tuple[float, float], rationale: str) -> AgentCommand:
+    """Sprint when we have gas; otherwise jog at our stamina-scaled pace.
+
+    Physics refuses to sprint below 0.5 stamina, so asking for SPRINT while
+    tired would just waste the decision.  Fall back to an ordinary move.
+    """
+    tired = view["you"].get("sta", 1.0) <= 0.5
+    return AgentCommand(
+        type="MOVE_TO" if tired else "SPRINT",
+        target=[target[0], target[1]],
+        rationale=rationale if not tired else "pace yourself (low stamina)",
+    )
+
+
 def _predict_ball_position(view: dict[str, Any], time: float = 1.0) -> tuple[float, float]:
     ball = view["ball"]
     return (ball["x"] + ball.get("vx", 0.0) * time,
@@ -125,8 +139,7 @@ def keeper_fast(view: dict[str, Any]) -> AgentCommand:
 
     ball_depth = direction * (ball["x"] - own_goal_x)
     if 0.0 < ball_depth < 25.0:
-        return AgentCommand(type="SPRINT", target=[ball["x"], ball["y"]],
-                            rationale="guard the box and smother shots")
+        return _run_to(view, (ball["x"], ball["y"]), "guard the box and smother shots")
     return AgentCommand(type="MOVE_TO", target=[guard_x, guard_y],
                         rationale="narrow the shooting angle")
 
@@ -141,9 +154,8 @@ def defender_fast(view: dict[str, Any]) -> AgentCommand:
         return tackle
     me, ball = view["you"], view["ball"]
     if ball.get("owner") is None:
-        # Loose ball: sprint to it instead of tracking a distant opponent.
-        return AgentCommand(type="SPRINT", target=[ball["x"], ball["y"]],
-                            rationale="chase the loose ball")
+        # Loose ball: run to it instead of tracking a distant opponent.
+        return _run_to(view, (ball["x"], ball["y"]), "chase the loose ball")
     if ball.get("owner") in {m["id"] for m in view.get("mates", [])}:
         return AgentCommand(type="MARK", target=[ball["x"], ball["y"]],
                             rationale="cover the ball")
@@ -165,8 +177,7 @@ def midfielder_fast(view: dict[str, Any]) -> AgentCommand:
     if tackle:
         return tackle
     if ball.get("owner") is None or ball.get("owner") in view.get("opp", []):
-        return AgentCommand(type="SPRINT", target=[ball["x"], ball["y"]],
-                            rationale="press the ball")
+        return _run_to(view, (ball["x"], ball["y"]), "press the ball")
     # Team-mate has it: offer a forward passing lane rather than holding.
     return AgentCommand(
         type="MOVE_TO",
@@ -190,8 +201,7 @@ def striker_fast(view: dict[str, Any]) -> AgentCommand:
     tackle = _tackle_if_close(view, tackling_distance=6.0)
     if tackle:
         return tackle
-    return AgentCommand(type="SPRINT", target=[ball["x"], ball["y"]],
-                        rationale="press the ball with pace")
+    return _run_to(view, (ball["x"], ball["y"]), "press the ball with pace")
 
 
 # ---------------------------------------------------------------------------

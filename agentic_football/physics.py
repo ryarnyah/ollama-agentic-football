@@ -280,11 +280,14 @@ class World:
         # One speed for every player.  Sprinting is an explicit choice that
         # costs stamina, not a hidden role bonus.
         base = 7.6
-        max_speed = base * (0.62 + 0.38 * player.stamina)
-        sprinting = intent == "SPRINT" and player.stamina > 0.25
+        # Speed scales with stamina: a tired player is genuinely slower, not
+        # just a fixed 62% of top speed.  Sprinting needs real gas in the tank
+        # and its boost shrinks as stamina fades.
+        max_speed = base * (0.30 + 0.70 * player.stamina)
+        sprinting = intent == "SPRINT" and player.stamina > 0.5
         tackling = intent == "TACKLE"
         if sprinting:
-            max_speed *= 1.25
+            max_speed *= (0.6 + 0.65 * player.stamina)  # 1.25x at full, less when tired
         elif tackling:
             max_speed *= 1.12
         distance_to_target = math.hypot(dx, dy)
