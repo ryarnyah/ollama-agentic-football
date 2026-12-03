@@ -32,8 +32,11 @@ class MatchConfig:
     real_time: bool = True
     frame_every: int = 3
     log_path: str | None = None
+    debug_log: bool = False
     warm_models: bool = False
     stagger_away: float = 2.0  # spread local LLM load across the decision tick
+    tackle_speed_threshold: float = 6.0  # ball speed above which no tackle stat
+    tackle_distance_threshold: float = 4.0  # max distance (m) for tackle count
 
 
 class Match:
@@ -41,14 +44,16 @@ class Match:
 
     def __init__(self, home: Team, away: Team, config: MatchConfig | None = None) -> None:
         self.config = config or MatchConfig()
-        self.home = home.bind(HOME)
-        self.away = away.bind(AWAY)
+        self.home = home.bind(HOME, debug_log=config.debug_log if config else False)
+        self.away = away.bind(AWAY, debug_log=config.debug_log if config else False)
         self.teams = {HOME: self.home, AWAY: self.away}
         self.agents = {**self.home.agents, **self.away.agents}
         self.player_configs = {
             p.id: p for team in (self.home, self.away) for p in team.players
         }
-        self.world = World([self.home, self.away], seed=self.config.seed)
+        self.world = World([self.home, self.away], seed=self.config.seed,
+                   tackle_speed_threshold=self.config.tackle_speed_threshold,
+                   tackle_distance_threshold=self.config.tackle_distance_threshold)
         self.score = {HOME: 0, AWAY: 0}
         self.coach = {HOME: self.home.coach_message, AWAY: self.away.coach_message}
         self.tactics = {HOME: self.home.tactics, AWAY: self.away.tactics}
@@ -265,6 +270,7 @@ class Match:
         began = time.perf_counter()
         player_config = self.player_configs[pid]
         agent = self.agents[pid]
+        agent.set_tick(snapshot.tick)
         if player_config.fast_rules:
             proposal = propose(snapshot.view_for(pid))
             threshold = (player_config.fast_threshold
@@ -489,7 +495,6 @@ class Match:
             "fast_players": sum(1 for p in self.player_configs.values()
                                 if p.fast_rules),
             "fast_threshold": self.teams[HOME].fast_threshold,
-            "dynamic_prompts": len(self.agents),
             "formations": {side: self.teams[side].formation
                            for side in (HOME, AWAY)},
             "models": sorted({m.name for m in models}),

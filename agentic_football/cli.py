@@ -48,6 +48,9 @@ def _resolve_settings(args: argparse.Namespace) -> dict[str, dict[str, Any]]:
     settings["agent"] = agent_kwargs_from_mapping(settings["agent"])
 
     match_config = match_config_from_mapping(settings["match"])
+    # Pass debug_log from CLI --debug-log flag
+    if args.debug_log is not None:
+        match_config.debug_log = args.debug_log
     budget = match_config.decision_budget
     # Budget is the hard deadline; unless a separate timeout was requested,
     # model HTTP timeouts follow it.
@@ -265,6 +268,8 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument("--host", default="127.0.0.1", help="dashboard bind address")
     play.add_argument("--port", type=int, default=8000)
     play.add_argument("--log", help="write an NDJSON event/frame log")
+    play.add_argument("--debug-log", action="store_true", default=None,
+                      help="enable per-player prompt/response debug logging")
     play.add_argument("--speed", type=float, default=None)
     play.add_argument("--warm", action="store_true", default=None,
                       help="preload models before kickoff")

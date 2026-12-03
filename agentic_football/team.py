@@ -71,6 +71,7 @@ FORMATIONS: dict[str, list[tuple[str, float, float]]] = {
 @dataclass
 class PlayerConfig:
     role: str
+    debug_mode: bool = False
     number: int = 0
     name: str = ""
     system_prompt: str | Callable[[dict[str, Any]], str] = ""
@@ -82,7 +83,7 @@ class PlayerConfig:
     prompt_fn: Callable[[dict[str, Any]], str] | None = None
     prompt_context: PromptContext | None = None
 
-    def build_agent(self, team: "Team") -> Agent:
+    def build_agent(self, team: "Team", debug_log: bool = False) -> Agent:
         raw_prompt = self.system_prompt or ROLE_PROMPTS.get(self.role, ROLE_PROMPTS["MID"])
         if callable(raw_prompt):
             # A callable system prompt is evaluated on every decision tick.
@@ -110,6 +111,7 @@ class PlayerConfig:
             memory=self.memory or AgentMemory(),
             prompt_fn=self.prompt_fn or team.prompt_fn,
             prompt_context=self.prompt_context or team.prompt_context,
+            debug_mode=self.debug_mode or debug_log,
         )
 
     @property
@@ -124,6 +126,7 @@ class PlayerConfig:
 class Team:
     """A squad of five programmable agents."""
 
+    debug_mode: bool = False
     name: str = "The Eleven"
     color: str = "#e63946"
     short: str = "TE"
@@ -158,7 +161,7 @@ class Team:
         return [PlayerConfig(role=role, number=i,
                              name=f"{role} {i}") for i, (role, _, _) in enumerate(slots)]
 
-    def bind(self, side: str | None = None) -> "Team":
+    def bind(self, side: str | None = None, debug_log: bool = False) -> "Team":
         """Assign ids and build agents (called by Match)."""
         if side is not None:
             if side not in (HOME, AWAY):
@@ -167,7 +170,7 @@ class Team:
         for index, player in enumerate(self.players):
             player.number = index
             player._side = self.side
-        self.agents = {p.id: p.build_agent(self) for p in self.players}
+        self.agents = {p.id: p.build_agent(self, debug_log=debug_log) for p in self.players}
         return self
 
     def start_positions(self) -> dict[str, tuple[float, float]]:

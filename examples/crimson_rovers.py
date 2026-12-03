@@ -26,13 +26,13 @@ team = Team(
             ),
             fast_rules=True,
         ),
-        PlayerConfig(role="DEF", number=1, name="Iron", fast_rules=True,
+        PlayerConfig(role="DEF", number=1, name="Iron", fast_rules=True, model=OllamaModel("lfm3:latest"),
                      system_prompt="Mark the closest forward. Step up to intercept "
                                    "when the opponent receives with their back to goal."),
-        PlayerConfig(role="DEF", number=2, name="Stone", fast_rules=True,
+        PlayerConfig(role="DEF", number=2, name="Stone", fast_rules=True, model=OllamaModel("lfm3:latest"),
                      system_prompt="Cover the far post. Clear any ball into the box. "
                                    "Never dribble in your own penalty area."),
-        PlayerConfig(role="MID", number=3, name="Engine", fast_rules=True,
+        PlayerConfig(role="MID", number=3, name="Engine", fast_rules=True, model=OllamaModel("lfm3:latest"),
                      system_prompt="You are the metronome. Offer short passing lanes, "
                                    "recycle possession and press immediately after losing it."),
         PlayerConfig(

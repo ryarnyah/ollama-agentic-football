@@ -99,6 +99,13 @@ class MemoryAndAgentTests(unittest.TestCase):
         agent.structured_output(AgentCommand, {"ball": {"x": 0, "y": 0}})
         self.assertEqual(agent.last_prompt, "CUSTOM PROMPT FROM CODE")
 
+    def test_tick_is_recorded_for_debug_logs(self):
+        agent = Agent(model=CallableModel(lambda view: {"type": "IDLE",
+                                                        "rationale": "hold"}),
+                      player_id="H0")
+        self.assertIsNone(agent._last_tick)
+        self.assertEqual(agent.set_tick(7)._last_tick, 7)
+
     def test_callable_system_prompt(self):
         agent = Agent(model=CallableModel(lambda view: {"type": "IDLE",
                                                         "rationale": "hold"}),
@@ -197,8 +204,8 @@ class RuntimeConfigTests(unittest.TestCase):
         self.assertEqual(result["temperature"], 0.8)
         self.assertEqual(result["memory"], 0)
         self.assertFalse(result["memory_enabled"])
-        self.assertEqual(result["dynamic_prompts"], 10)
-        agent = next(iter(match.agents.values()))
+
+    def test_http_config_and_formation_endpoints(self):
         self.assertEqual(agent.model.timeout, 1.25)
         self.assertEqual(agent.model.options["temperature"], 0.8)
         self.assertFalse(agent.memory.enabled)

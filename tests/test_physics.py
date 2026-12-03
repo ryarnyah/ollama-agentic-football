@@ -96,11 +96,40 @@ class PhysicsTests(unittest.TestCase):
         world.ball.last_touch = "H4"
         world.ball.shield_until = 0.0
         events = world.step(1 / 60, {}, 1.0)
+        # Ball bounces off the touchline instead of going out
         restart = [e for e in events if e["type"] == "RESTART"]
-        self.assertEqual(len(restart), 1)
-        self.assertEqual(restart[0]["kind"], "THROW_IN")
-        self.assertEqual(restart[0]["team"], "away")
-        self.assertGreater(world.ball.pos[1], 0)
+        self.assertEqual(len(restart), 0)
+        # Ball should have bounced and returned into play
+        self.assertLess(abs(world.ball.pos[1]), HALF_WIDTH)
+        self.assertLess(world.ball.vel[1], 0)  # velocity reversed
+
+    def test_ball_never_leaves_the_field(self):
+        world = self.make_world()
+        world.freeze_until = 0.0
+        world.ball.owner = None
+        world.ball.shield_until = 99.0  # nobody claims it during the test
+        for step in range(600):
+            if step % 20 == 0:
+                angle = (step % 360) * 0.1
+                world.ball.vel = [35.0 * math.cos(angle),
+                                  35.0 * math.sin(angle)]
+            world.step(1 / 60, {}, step / 60)
+            self.assertLessEqual(abs(world.ball.pos[0]), HALF_LENGTH)
+            self.assertLessEqual(abs(world.ball.pos[1]), HALF_WIDTH)
+
+    def test_corner_bounce_handles_both_axes(self):
+        world = self.make_world()
+        world.freeze_until = 0.0
+        world.ball.owner = None
+        world.ball.pos = [HALF_LENGTH + 2.0, HALF_WIDTH + 2.0]
+        world.ball.vel = [20.0, 20.0]
+        world.ball.shield_until = 99.0
+        events = world.step(1 / 60, {}, 1.0)
+        self.assertFalse(any(e["type"] in {"GOAL", "RESTART"} for e in events))
+        self.assertLessEqual(abs(world.ball.pos[0]), HALF_LENGTH)
+        self.assertLessEqual(abs(world.ball.pos[1]), HALF_WIDTH)
+        self.assertLess(world.ball.vel[0], 0)
+        self.assertLess(world.ball.vel[1], 0)
 
     def test_formations_are_mirrored_between_teams(self):
         world = self.make_world()

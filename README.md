@@ -240,13 +240,17 @@ The dashboard's **Tuning** panel posts the same changes to `/api/config`,
 `agentic-football play --ui` serves a dependency-free canvas dashboard at
 `http://127.0.0.1:8000`:
 
-- top-down striped pitch with boxes, centre circle and goals;
+- perspective 2.5D Mega Drive-style pitch: trapezoid mowing stripes, pixel
+  crowd, floodlights, advertising boards, depth-scaled billboard players with
+  ground shadows and an elevated ball with shadow/trail, plus CRT scanlines;
 - players coloured by team with numbers, roles, stamina rings and velocity
   arrows; ball trail and possession highlight; floating command tags;
 - live score, clock, tick counter, status, possession bars and team stats;
 - scrolling match feed (goals, shots, validation repairs, timeouts, coach
   messages) and a full-screen goal banner;
 - coach text channel per team, start/pause/reset controls and speed slider;
+  all four right-hand panels (feed, stats, coach, tuning) are compacted to fit
+  a laptop viewport, with short-height refinements;
 - snapshots streamed over `/ws` at ~20 Hz; `/api/state`, `/api/control`,
   `/api/coach` for programmatic control.
 
@@ -261,8 +265,10 @@ Replays use the same UI with frames read from the NDJSON log.
 - ball rolling deceleration, kicks with distance-scaled power, aim jitter,
   possession capture (tighter for fast balls, wider for keepers), shield time
   after a kick so the kicker cannot immediately recapture;
-- player-player separation, possession changes/tackles, goals, goal kicks and
-  throw-ins, kickoff restarts after goals;
+- player-player separation, possession changes/tackles, goals, kickoff restarts
+  after goals, and elastic bounces off every boundary — touchlines and the goal
+  line outside the posts. The ball is clamped inside the pitch on every frame;
+  only a shot into the goal mouth interrupts play;
 - seeded RNG for reproducible matches.
 
 The pitch is 105 × 68 m; home attacks +x, away attacks -x. There is no offside
@@ -310,9 +316,10 @@ tests/            unittest suite (no Ollama required)
 python -m unittest discover -s tests -v
 ```
 
-32 tests cover command parsing/validation, physics (goals, possession,
-movement, restarts), engine lifecycle/timeouts/coach channel/logging and the
-public API. They use `CallableModel`, so no Ollama daemon is needed.
+50 tests cover command parsing/validation, physics (goals, possession,
+movement, tackles, bounces, restarts), engine lifecycle/timeouts/coach channel/logging,
+configuration layers, dynamic prompts, formations and the public API. They use
+`CallableModel`, so no Ollama daemon is needed.
 
 ## Troubleshooting
 
@@ -325,5 +332,10 @@ public API. They use `CallableModel`, so no Ollama daemon is needed.
   `AgentCommand.parse` still validates the output.
 - **Dashboard shows "offline".** Install `websockets` (included in the
   dependencies) and make sure port 8000 is free.
-- **No goals.** With all ten players calling a slow model on 2 s ticks, most
-  commands will be IDLE. Use the fast rules or scripted mode, or a faster model.
+- **Agents never shoot.** With a slow model on short ticks, commands often
+  time out. The validation layer converts "chase" commands by a ball carrier
+  into `SHOOT` within 45 m and the fast rule shoots within 35 m / inside the
+  box; the dynamic prompt also says "SHOOT NOW" in range. Raise `--budget` and
+  `--tick`, use `fast_rules=True` for routine roles, or a faster model.
+- **`debug_mode=True`** writes `debug_logs/<player>.log` with the decision tick,
+  prompt and parsed response — useful for seeing why an agent chose a command.

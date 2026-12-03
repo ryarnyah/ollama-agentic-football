@@ -31,6 +31,11 @@ from .team import formation_slots
 KICK_TYPES = {CommandType.PASS, CommandType.SHOOT, CommandType.CLEAR,
               CommandType.GK_DISTRIBUTE}
 
+BALL_RADIUS = 0.11
+WALL_RESTITUTION = 0.8
+X_LIMIT = HALF_LENGTH - BALL_RADIUS
+Y_LIMIT = HALF_WIDTH - BALL_RADIUS
+
 
 @dataclass
 class Ball:
@@ -62,7 +67,9 @@ def _clamp(value: float, low: float, high: float) -> float:
 class World:
     """The pitch, its occupants, and the laws of motion."""
 
-    def __init__(self, teams: list[Any], *, seed: int = 7) -> None:
+    def __init__(self, teams: list[Any], *, seed: int = 7,
+                 tackle_speed_threshold: float = 6.0,
+                 tackle_distance_threshold: float = 4.0) -> None:
         self.formations = {team.side: getattr(team, "formation", "2-1-1")
                            for team in teams}
         self.players: dict[str, Player] = {}
@@ -71,6 +78,8 @@ class World:
         self.t = 0.0
         self.freeze_until = 0.0
         self.phase = "kickoff"
+        self.tackle_speed_threshold = tackle_speed_threshold
+        self.tackle_distance_threshold = tackle_distance_threshold
         self.stats = {
             team.side: {"shots": 0, "passes": 0, "tackles": 0, "possession": 0.0}
             for team in teams
@@ -372,30 +381,35 @@ class World:
         self._check_lines(events)
 
     def _check_lines(self, events: list[dict[str, Any]]) -> bool:
-        """Handle goal lines and touchlines. Returns True if play restarted."""
+        """Keep the ball on the pitch: goals reset, every other line bounces.
+
+        Returns True only when a goal restarted play. Both axes are handled in
+        one pass so a corner shot can never leave the field for a frame.
+        """
         ball = self.ball
-        if abs(ball.pos[0]) > HALF_LENGTH:
+        restarted = False
+
+        if abs(ball.pos[0]) > HALF_LENGTH and \
+                abs(ball.pos[1]) <= GOAL_HALF_WIDTH:
             scoring_team = HOME if ball.pos[0] > 0 else AWAY
-            if abs(ball.pos[1]) <= GOAL_HALF_WIDTH:
-                events.append({"type": "GOAL", "team": scoring_team,
-                               "scorer": ball.last_touch})
-                self._reset_kickoff(conceding=(
-                    AWAY if scoring_team == HOME else HOME))
-            else:
-                defending = AWAY if ball.pos[0] > 0 else HOME
-                events.append({"type": "RESTART", "kind": "GOAL_KICK",
-                               "team": defending})
-                self._restart("GOAL_KICK", defending, ball.pos[1])
+            events.append({"type": "GOAL", "team": scoring_team,
+                           "scorer": ball.last_touch})
+            self._reset_kickoff(conceding=(
+                AWAY if scoring_team == HOME else HOME))
             return True
+
+        # Touchlines and the goal line outside the posts: always bounce.
+        if abs(ball.pos[0]) > HALF_LENGTH:
+            ball.pos[0] = math.copysign(HALF_LENGTH, ball.pos[0])
+            ball.vel[0] = -ball.vel[0] * WALL_RESTITUTION
         if abs(ball.pos[1]) > HALF_WIDTH:
-            cross_y = ball.pos[1]
-            last = ball.last_touch
-            team = self.players[last].team if last in self.players else HOME
-            other = AWAY if team == HOME else HOME
-            events.append({"type": "RESTART", "kind": "THROW_IN", "team": other})
-            self._restart("THROW_IN", other, cross_y)
-            return True
-        return False
+            ball.pos[1] = math.copysign(HALF_WIDTH, ball.pos[1])
+            ball.vel[1] = -ball.vel[1] * WALL_RESTITUTION
+
+        # Final invariant: even a driver-ball at high speed stays on the pitch.
+        ball.pos[0] = _clamp(ball.pos[0], -X_LIMIT, X_LIMIT)
+        ball.pos[1] = _clamp(ball.pos[1], -Y_LIMIT, Y_LIMIT)
+        return restarted
 
     def _claim_ball(self, events: list[dict[str, Any]]) -> None:
         ball = self.ball
@@ -418,7 +432,15 @@ class World:
         _, winner = min(candidates, key=lambda item: item[0])
         previous = ball.last_touch
         if previous and previous in self.players and self.players[previous].team != winner.team:
-            if speed < 4.0 and math.dist(self.players[previous].pos, winner.pos) < 2.5:
+            # Tackle when ball is loose OR when tackle succeeds in taking possession
+            tackle_condition = (
+                # Ball was loose and tackle won possession
+                speed < self.tackle_speed_threshold and math.dist(self.players[previous].pos, winner.pos) < self.tackle_distance_threshold
+                # OR tackle while ball was owned (now changes possession)
+                or (ball.owner is not None and winner.id != ball.owner and
+                    math.dist(self.players[previous].pos, winner.pos) < self.tackle_distance_threshold)
+            )
+            if tackle_condition:
                 self.stats[winner.team]["tackles"] += 1
                 events.append({"type": "TACKLE", "team": winner.team,
                                "player": winner.id})
@@ -438,7 +460,10 @@ class World:
         owner = self.players[self.ball.owner]
         x = math.cos(owner.facing) * 0.62
         y = math.sin(owner.facing) * 0.62
-        self.ball.pos = [owner.pos[0] + x, owner.pos[1] + y]
+        self.ball.pos = [
+            _clamp(owner.pos[0] + x, -X_LIMIT, X_LIMIT),
+            _clamp(owner.pos[1] + y, -Y_LIMIT, Y_LIMIT),
+        ]
         self.ball.vel = list(owner.vel)
 
     def _reset_kickoff(self, conceding: str) -> None:

@@ -180,13 +180,14 @@ class Agent:
     >>> command = agent.structured_output(AgentCommand, game_state)
     """
 
-    def __init__(self, model: Model | None = None,
+    def __init__(self, model: Model | None = None, debug_mode: bool = False,
                  system_prompt: str | Callable[[dict[str, Any]], str] = "", *,
                  name: str = "", role: str = "", player_id: str | None = None,
                  tools: Sequence[Callable[[dict[str, Any]], Any]] = (),
                  memory: AgentMemory | None = None,
                  prompt_fn: Callable[[dict[str, Any]], str] | None = None,
                  prompt_context: PromptContext | None = None) -> None:
+        self.debug_mode = debug_mode
         self.model: Model = model or OllamaModel.choose(host=DEFAULT_HOST)
         # system_prompt may be a string (static) or a callable(view) -> str.
         # A callable IS the dynamic prompt: it is rebuilt on every decision.
@@ -203,6 +204,7 @@ class Agent:
         self.prompt_context = prompt_context or PromptContext()
         self.tactics = ""
         self.last_prompt = ""
+        self._last_tick: int | None = None
 
     def bind(self, player_id: str, role: str, name: str = "") -> "Agent":
         self.player_id = player_id
@@ -228,6 +230,11 @@ class Agent:
     def set_prompt_fn(self, fn: Callable[[dict[str, Any]], str] | None) -> "Agent":
         """Install an extra dynamic context builder (per-agent tuning)."""
         self.prompt_fn = fn
+        return self
+
+    def set_tick(self, tick: int) -> "Agent":
+        """Record the decision tick (used by debug logs and replay files)."""
+        self._last_tick = tick
         return self
 
     def set_system_prompt(self, prompt: str | Callable[[dict[str, Any]], str]
@@ -307,6 +314,18 @@ class Agent:
         if notes:
             view = {**view, "recent_notes": notes}
         user_prompt = json.dumps(view, separators=(",", ":"), ensure_ascii=False)
+        # Debug logging: log prompt/response if debug_mode enabled
+        if self.debug_mode:
+            # json is already imported at module level (line 5)
+            # Log prompt and response for debugging this player to per-player log file
+            import os
+            log_dir = os.path.join(os.path.dirname(__file__), "..", "debug_logs")
+            os.makedirs(log_dir, exist_ok=True)
+            log_file = os.path.join(log_dir, f"{self.player_id or 'unknown'}.log")
+            with open(log_file, "a") as f:
+                f.write(f"=== Tick {getattr(self, '_last_tick', '?')} ===\n")
+                f.write(f"PROMPT: {user_prompt[:500]}{'...' if len(user_prompt) > 500 else ''}\n")
+                # Note: response will be logged after model decision
         system_prompt = self.system_prompt_for(view)
         dynamic = self.build_prompt(view)
         self.last_prompt = dynamic or (system_prompt if callable(self.system_prompt)
@@ -319,6 +338,14 @@ class Agent:
                                 game_state=view,
                                 timeout=getattr(self.model, "timeout", None))
         command = AgentCommand.parse(raw)
+        # Log response in debug mode
+        if self.debug_mode:
+            import os
+            log_dir = os.path.join(os.path.dirname(__file__), "..", "debug_logs")
+            log_file = os.path.join(log_dir, f"{self.player_id or 'unknown'}.log")
+            with open(log_file, "a") as f:
+                f.write(f"RESPONSE: {raw}\n")
+                f.write(f"PARSED: {command.type.value} - {command.rationale}\n")
         self.memory.remember(f"{command.type.value}: {command.rationale}")
         return command
 
