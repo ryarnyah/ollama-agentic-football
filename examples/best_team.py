@@ -27,9 +27,10 @@ def _tackle_if_close(view: dict[str, Any], tackling_distance: float = 5.0) -> Ag
         return None
     me = view["you"]
     closest = min(view["opp"], key=lambda o: _distance(me, o))
+    # A player brief has `ball` (bool) and `id` — there is no `owner` key.
     opponent_has_ball = (
-        closest.get("owner") is not None
-        and closest.get("owner") == view["ball"].get("owner")
+        closest.get("ball", False)
+        or view["ball"].get("owner") == closest.get("id")
     )
     if _distance(me, closest) < tackling_distance and opponent_has_ball:
         return AgentCommand(

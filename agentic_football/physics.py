@@ -462,6 +462,25 @@ class World:
     def _claim_ball(self, events: list[dict[str, Any]]) -> None:
         ball = self.ball
         if ball.owner is not None:
+            # A tackle is the only way to take the ball off a carrier.  The
+            # old early return made the tackle branch below unreachable, so
+            # tackles were never registered.  A defender with TACKLE intent
+            # within the tackle radius now wins the ball cleanly.
+            carrier = self.players.get(ball.owner)
+            if carrier is not None:
+                tackler = next(
+                    (p for p in self.players.values()
+                     if p.team != carrier.team and p.intent == "TACKLE"
+                     and math.dist(p.pos, carrier.pos) <= self.tackle_distance_threshold),
+                    None,
+                )
+                if tackler is not None:
+                    self.stats[tackler.team]["tackles"] += 1
+                    events.append({"type": "TACKLE", "team": tackler.team,
+                                   "player": tackler.id})
+                    ball.owner = tackler.id
+                    ball.last_touch = tackler.id
+                    ball.vel = [0.0, 0.0]
             return
         # A keeper in their own six-yard box may smother a shot immediately.
         # The short post-kick shield only stops an outfield player from
